@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Damit die Uhr erkennen kann, dass auf diesem Handy die EpiEye-App installiert ist -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@array/android_wear_capabilities">
+    <string-array name="android_wear_capabilities">
+        <item>epiwatch_handy</item>
+    </string-array>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vordergrund des App-Icons: Turgays Auge mit EKG-Zacke und Schriftzug (Bild in drawable-nodpi) -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/ic_launcher_bild"
+    android:gravity="fill"
+    android:filter="true" />

@@ -1,0 +1,533 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>EpiEye – Kalibrier-Animationen (Vorschau v4)</title>
+<style>
+body{background:#111;color:#ddd;font:14px system-ui,sans-serif;margin:16px}
+h1{font-size:18px;margin:0 0 4px} p{margin:0 0 14px;color:#999}
+.raster{display:flex;flex-wrap:wrap;gap:22px}
+.karte{display:flex;flex-direction:column;align-items:center;gap:8px}
+.karte b{font-weight:600;font-size:13px}
+.uhr{width:230px;height:230px;border-radius:50%;background:#000;border:6px solid #333;overflow:hidden;position:relative}
+.uhr canvas{position:absolute;left:0;top:14px}
+.uhr .text{position:absolute;left:30px;right:30px;top:180px;text-align:center;color:#fff;font-size:12.5px;line-height:1.2}
+.handy{background:#000;border-radius:10px;overflow:hidden;line-height:0}
+.blatt{display:grid;gap:10px 8px;align-items:center}
+.blatt .name{font-weight:600;font-size:15px}
+.blatt .uhr{width:184px;height:184px;border-width:4px}
+.blatt .uhr canvas{top:11px}
+.blatt small{display:block;text-align:center;color:#888;margin-top:2px}
+</style></head><body>
+<h1>Kalibrier-Animationen – Vorschau v4</h1>
+<p>Gleiche Geometrie wie <code>KalibBild.kt</code> (Welt 200 × 140). Oben: runde Uhr, darunter: Handy. <code>?t=0.3</code> hält die Zeit an, <code>?blatt=1</code> zeigt Einzelbilder.</p>
+<div id="r" class="raster"></div>
+<script>
+// ====================================================================================================
+// Formen sind SVG-Pfad-Strings (später 1:1 in Compose über PathParser). Alle Pfade sind FEST (werden
+// einmal gebaut und zwischengespeichert) – bewegt wird nur über Verschieben/Drehen/Skalieren.
+// ====================================================================================================
+const F = { arm:'#8E8E8E', armHell:'#A2A2A2', armDunkel:'#777777', fern:'#646464', fernDunkel:'#585858',
+  hand:'#BEBEBE', handHell:'#CFCFCF', handDunkel:'#A3A3A3', handFern:'#8F8F8F',
+  band:'#2E2E2E', gehaeuse:'#050505', weiss:'#FFFFFF', blau:'#2F6FDB', tisch:'#2B2B2B', tischHell:'#3A3A3A',
+  moebel:'#232323', haare:'#5B5B5B', haareDunkel:'#4A4A4A', buerste:'#E6E6E6', auge:'#3C3C3C' };
+
+const z = v => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2);
+const RAD = Math.PI/180;
+
+/** Punkt (u,v) im gedrehten/verschobenen System als "x,y". */
+function pkt(x,y,w){ const c=Math.cos(w*RAD), s=Math.sin(w*RAD); return (u,v)=>`${z(x+u*c-v*s)},${z(y+u*s+v*c)}`; }
+
+/** Kapsel (Glied mit runden Enden): von (x,y) in Richtung w, Länge l, Radius r0 → r1. */
+function kapsel(x,y,l,r0,r1,w=0){ const p=pkt(x,y,w);
+  return `M${p(0,-r0)} L${p(l,-r1)} A${z(r1)},${z(r1)} 0 0 1 ${p(l,r1)} L${p(0,r0)} A${z(r0)},${z(r0)} 0 0 1 ${p(0,-r0)} Z`; }
+
+/** Kette aus Kapseln (Finger mit Gelenken): glieder = [[länge, r0, r1, knick°], …] → ein Pfad. */
+function kette(x,y,w,glieder){ let d='';
+  for(const [l,r0,r1,knick] of glieder){ w+=knick; d+=kapsel(x,y,l,r0,r1,w); x+=Math.cos(w*RAD)*l; y+=Math.sin(w*RAD)*l; }
+  return d; }
+
+/** Schatten-Facette an der Unterseite (+v) eines Kapsel-Glieds. */
+function facU(x,y,l,r0,r1,w=0){ const p=pkt(x,y,w); return `M${p(l*0.12,r0*0.96)} L${p(l,r1)} L${p(l*0.62,-r1*0.15)} Z`; }
+/** Licht-Facette an der Oberseite (−v). */
+function facO(x,y,l,r0,r1,w=0){ const p=pkt(x,y,w); return `M${p(0,-r0)} L${p(l,-r1)} L${p(l*0.42,r0*0.12)} Z`; }
+
+/** Glied für Figuren: Kapsel + Licht- und Schatten-Facette. Ursprung = Gelenk, zeigt nach +x. */
+function glied(l,r0,r1,farbe,hell,dunkel){ const t=[[kapsel(0,0,l,r0,r1),farbe]];
+  if(hell) t.push([facO(0,0,l,r0,r1),hell]); if(dunkel) t.push([facU(0,0,l,r0,r1),dunkel]); return t; }
+
+// ---------------------------------------------------------------------------------------------------
+// GROSSE TEILE (Nahaufnahme). Lokal: Handgelenk = (0,0), Unterarm nach −x, Finger nach +x.
+// ---------------------------------------------------------------------------------------------------
+const merkU = {};
+const TEIL = {
+  /** Unterarm: Ellbogen bei x = −L, wird zum Handgelenk schmaler; 3 Facetten. */
+  unterarm(L){ return merkU[L] ??= [
+    [`M0,-10.2 C${z(-L*0.3)},-11.6 ${z(-L*0.62)},-15.8 ${z(-L)},-15.4 C${z(-L-9)},-14.8 ${z(-L-9)},14.8 ${z(-L)},15.4 C${z(-L*0.7)},15.8 ${z(-L*0.32)},12.4 0,10.2 Z`,'arm'],
+    [`M0,-10.2 L${z(-L*0.58)},-14.6 L${z(-L*0.3)},1 Z`,'armHell'],
+    [`M0,10.2 L${z(-L*0.24)},2 L${z(-L*0.78)},6 L${z(-L)},15.4 L${z(-L*0.5)},14.2 Z`,'armDunkel'],
+    [`M${z(-L*0.58)},-14.6 L${z(-L)},-15.4 L${z(-L*0.78)},6 L${z(-L*0.3)},1 Z`,'#868686'],
+  ]; },
+
+  /** Hand von oben (Handrücken), locker aufliegend: Finger leicht gespreizt, Daumen abgespreizt (Daumen = −y). */
+  handOben: (()=>{ const t=[];
+    const fi=[[29.5,-9.4,-7,14,11.5,4.0],[32,-2.6,-2,15.5,13,4.1],[31,4.4,3,14.5,12,3.9],[27.5,10.6,10,11.5,9.5,3.4]];
+    // Handrücken mit Knöchel-Bogen
+    t.push(['M-1.5,-10.6 C4,-12 9,-13.6 14,-14.2 C20,-15 26,-14.6 30,-13 C33,-9 34.6,-4 34.4,1 C34.2,6 32,10.6 29,13.6 C23,15.4 15,15 8,13.6 C4,12.8 1,11.6 -1.5,10.6 Z','hand']);
+    // Daumen: Ballen + zwei Glieder
+    t.push([kette(5,-8,-44,[[15,6.6,5.2,0],[11.5,4.8,4.3,16]]),'hand']);
+    t.push([facU(5,-8,15,6.6,5.2,-44),'handDunkel']);
+    for(const [x,y,w,l1,l2,r] of fi){ t.push([kette(x,y,w,[[l1,r,r*0.94,0],[l2,r*0.94,r*0.8,2.5]]),'hand']); }
+    // Facetten: heller Handrücken zur Daumenseite, dunkle Kleinfinger-Seite, Schatten an den Fingern
+    t.push(['M-1.5,-10.6 C4,-12 9,-13.6 14,-14.2 L30,-13 L17,-2 Z','handHell']);
+    t.push(['M-1.5,10.6 C1,11.6 4,12.8 8,13.6 C15,15 23,15.4 29,13.6 L16,4 Z','handDunkel']);
+    t.push(['M30,-13 C33,-9 34.6,-4 34.4,1 L25,-3 Z','handHell']);
+    for(const [x,y,w,l1,l2,r] of fi){ t.push([facU(x,y,l1+l2,r,r*0.8,w+1),'handDunkel']); }
+    return t; })(),
+
+  /** Lockere Faust von der Seite (Daumenseite zum Betrachter): Handrücken oben (−y), Finger eingerollt. */
+  faust: (()=>{ const t=[];
+    t.push(['M-1,-10 C6,-12.6 15,-14 22.4,-13 C28.6,-12 32.6,-7.6 33,-1 C33.4,6 30,12.2 23.4,13.8 C16,15.2 7,13.4 -1,10.4 Z','hand']);
+    t.push(['M-1,-10 C6,-12.6 15,-14 22.4,-13 L13,-4 Z','handHell']);                             // Handrücken im Licht
+    t.push(['M22.4,-13 C28.6,-12 32.6,-7.6 33,-1 L21,-3.4 Z','#C8C8C8']);                         // Knöchel
+    t.push(['M33,-1 C33.4,6 30,12.2 23.4,13.8 L18.4,5 L21,-3.4 Z','#B2B2B2']);                    // eingerollte Finger
+    t.push(['M-1,10.4 C7,13.4 16,15.2 23.4,13.8 L18.4,5 L8,3 Z','handDunkel']);                   // Handkante im Schatten
+    t.push(['M33.2,2.4 L21.6,3.6 L33,4.4 Z','#8E8E8E']);                                          // Fingerfalten
+    t.push(['M31.4,8.6 L20.4,7.4 L30.4,10.4 Z','#8E8E8E']);
+    // Daumen liegt quer über den Fingern, darunter sein Schatten
+    t.push([kette(4,-0.4,9,[[12.5,5.4,4.8,0],[11,4.6,3.7,16]]),'#989898']);
+    t.push([kette(3.6,-2.4,9,[[12.5,5.4,4.8,0],[11,4.6,3.7,16]]),'handHell']);
+    t.push([facU(3.6,-2.4,12.5,5.4,4.8,9),'hand']);
+    return t; })(),
+
+  /** Faust mit dem Handrücken zum Betrachter (Hammerschlag): Daumen oben (−y), Kleinfinger-Seite unten, Finger vorn gestapelt. */
+  faustRuecken: (()=>{ const t=[];
+    t.push(['M-1,-10 C6,-12 14,-13 21,-12.6 C27,-12.2 31.6,-9 32.4,-3 C33,3 32.6,8 30,11.6 C27.4,14.6 20,14.8 14,13.6 C8,12.8 3,11.6 -1,10.4 Z','hand']);
+    t.push(['M-1,-10 C6,-12 14,-13 21,-12.6 L23,-2 L8,0 Z','handHell']);                           // Handrücken im Licht
+    t.push(['M21,-12.6 C27,-12.2 31.6,-9 32.4,-3 C33,3 32.6,8 30,11.6 C27.4,14.6 22,14.8 20,14.4 L22,6 L23,-2 Z','#B4B4B4']);   // Fingerglieder vorn
+    t.push(['M-1,10.4 C3,11.6 8,12.8 14,13.6 L20,14.4 L22,6 L8,4 Z','handDunkel']);                // Handkante im Schatten
+    t.push(['M32.9,-5.8 L23.2,-4.8 L32.8,-4 Z','#8A8A8A']); t.push(['M33,1.2 L23,1.8 L32.9,3 Z','#8A8A8A']); t.push(['M31.8,8 L22.4,7.6 L31,9.8 Z','#8A8A8A']);
+    t.push([kette(7.4,-9.2,-4,[[11,4.6,4.2,0],[10,4.1,3.4,10]]),'#989898']);                        // Daumen liegt oben auf
+    t.push([kette(7,-10.6,-4,[[11,4.6,4.2,0],[10,4.1,3.4,10]]),'handHell']);
+    return t; })(),
+
+  /** Flache Hand von der Seite, Handfläche unten (+y): Finger gestreckt, Daumen liegt seitlich an. */
+  handFlach: (()=>{ const t=[];
+    t.push(['M-1,-9.4 C6,-11.4 14,-12 21,-10.6 C28,-9 35,-7 41,-5.4 C45,-4.4 48.6,-3.4 50.6,-2 C52.6,-0.4 52,2.6 49.4,3 C43,4 35,5 27,6.6 C18,8.4 8,9.4 -1,9.4 Z','hand']);
+    t.push(['M-1,-9.4 C6,-11.4 14,-12 21,-10.6 L41,-5.4 L17,-2.4 Z','handHell']);
+    t.push(['M-1,9.4 C8,9.4 18,8.4 27,6.6 C35,5 43,4 49.4,3 L24,1.6 Z','handDunkel']);
+    t.push([kette(5,5.4,8,[[12,4.6,4.0,0],[10,3.9,3.1,-9]]),'handDunkel']);                        // Daumen-Schatten
+    t.push([kette(4.6,4.2,8,[[12,4.6,4.0,0],[10,3.9,3.1,-9]]),'hand']);
+    t.push([facO(4.6,4.2,12,4.6,4.0,8),'handHell']);
+    return t; })(),
+
+  /** Hand von der Kante (Klatschen): Handfläche = gerade Linie bei y = +9.2, Finger gestreckt, Daumen liegt vorn auf. */
+  handKante: (()=>{ const t=[];
+    t.push(['M-1,-9.6 C3,-10.6 7,-10.8 10,-10 C15,-9 20,-6.6 25,-4.4 C33,-1.6 42,0 49,1.2 C54.4,2.2 54.6,8.6 50,9 L-1,9.6 Z','hand']);
+    t.push(['M10,-10 C15,-9 20,-6.6 25,-4.4 C33,-1.6 42,0 49,1.2 L28,2.6 Z','handHell']);           // Handrücken/Finger im Licht
+    t.push(['M26,4.4 L52,6.6 L26,5.6 Z','handDunkel']);                                           // Falte zwischen den Fingern
+    t.push(['M-1,-9.6 C3,-10.6 7,-10.8 10,-10 L13,-1 Z','handHell']);
+    t.push(['M-1,9.6 L50,9 L24,7 Z','handDunkel']);                                              // Handfläche im Schatten
+    t.push([kette(6.6,0.6,5,[[12,4.8,4.1,0],[10,4.0,3.2,4]]),'handDunkel']);                        // Daumen-Schatten
+    t.push([kette(6,-0.8,5,[[12,4.8,4.1,0],[10,4.0,3.2,4]]),'handHell']);
+    return t; })(),
+
+  /** Hand, die die Zahnbürste hält. Lokal: Bürste liegt auf der x-Achse (Kopf bei −x), Ursprung = Griffmitte.
+   *  Handrücken zum Betrachter, vier Finger greifen von oben um den Stiel, der Daumen liegt unter dem Stiel. */
+  griff: (()=>{ const t=[];
+    t.push(['M-13,-9 C-11,-14.6 -3,-17.6 6,-17 C14,-16.4 21,-12 24.6,-5 C27.4,1 27.4,9 23.4,14 C18,18.4 8,16 3,11 L-13,5 Z','hand']);
+    t.push(['M6,-17 C14,-16.4 21,-12 24.6,-5 L10,-6 Z','handHell']);                              // Handrücken im Licht
+    t.push(['M24.6,-5 C27.4,1 27.4,9 23.4,14 C18,18.4 8,16 3,11 L12,2 Z','handDunkel']);          // Handballen im Schatten
+    t.push([kette(14,9.6,184,[[13,5.2,4.6,0],[11,4.4,3.6,-10]]),'handDunkel']);                   // Daumen unter dem Stiel
+    t.push([kette(14.4,8.4,184,[[13,5.2,4.6,0],[11,4.4,3.6,-10]]),'hand']);
+    const fi=[[-9.6,-11,100,13.5],[-3.2,-12.6,96,15],[3.2,-12.8,93,14.6],[9.4,-11.4,90,12.6]];
+    for(const [x,y,w,l] of fi){ t.push([kapsel(x,y,l,3.5,3.1,w),'handHell']); t.push([facU(x,y,l,3.5,3.1,w),'hand']); }
+    return t; })(),
+
+  /** Zahnbürste, lokal wie bei „griff“: Kopf mit Borsten bei −x. */
+  buerste: [
+    ['M-56,-2.4 C-58.4,-2.4 -58.4,2.4 -56,2.4 L26,3.2 C29.4,3.2 29.4,-3.2 26,-3.2 Z','buerste'],
+    ['M-57,-8.4 L-42,-8.4 L-42,-2.2 L-57,-2.2 Z','blau'],
+    ['M-56,-2.4 L26,-3.2 L26,0 L-56,0 Z','#F4F4F4'],
+  ],
+
+  /** Kopf im Profil, groß (Zähneputzen). Welt-Koordinaten, Blick nach rechts. */
+  kopfGross: [
+    // Hals + Schulteransatz
+    ['M22,104 C24,118 22,132 12,150 L78,150 C72,138 68,126 68,112 Z','handDunkel'],
+    // Gesicht
+    ['M30,-10 L78,-10 C86,2 90,14 90,26 C90,31 88.6,34 89.4,37 C91.6,43.6 99,53 103,60 C104.6,63 102.6,65.4 99,65.6 L94.6,66 C94,68 96,69.6 96.6,72 C97,74.4 95,75.4 93,76 C94,77.4 94.4,79 93.6,80.6 C95.6,82.4 96.4,85 95,87.4 C93.6,89.6 92.6,91 93.6,94 C95,98.4 93.6,103.6 88,106.4 C82,109.4 74,109.4 68,112 C58,116 40,114 30,104 C18,92 14,60 18,30 Z','hand'],
+    ['M89.4,37 C91.6,43.6 99,53 103,60 C104.6,63 102.6,65.4 99,65.6 L94.6,66 L84,56 Z','handHell'],   // Nase
+    ['M78,-10 C86,2 90,14 90,26 L70,30 L62,6 Z','handHell'],                                         // Stirn
+    ['M93.6,94 C95,98.4 93.6,103.6 88,106.4 C82,109.4 74,109.4 68,112 C58,116 40,114 30,104 L58,84 L80,96 Z','handDunkel'],   // Kiefer
+    ['M58,84 L84,56 L94.6,66 C94,68 96,69.6 96.6,72 L80,96 Z','#C6C6C6'],                             // Wange
+    // Auge, Braue, Ohr
+    ['M72,38.6 C75.4,35.4 80.6,35 84,37.4 C81,40.6 76,41.2 72,38.6 Z','auge'],
+    ['M68,30.6 L86,28 L87,31 L70,33.4 Z','haare'],
+    ['M34,44 C40,38 48,42 47,52 C46.4,60 42,68 37,67 C34,66.4 35.6,60 34.6,56 C33.6,52 31.6,48 34,44 Z','handDunkel'],
+    ['M37,48 C40.6,46 43.4,49 42.6,54 C42,58 40,61.4 38.6,61 Z','hand'],
+    // Haare: Oberkopf, Hinterkopf, Schläfe
+    ['M30,-10 L78,-10 C84,-1 87.6,8 89,17 C80,12 70,12 62,16 C56,19 54,28 53,37 C50,35 46,35.4 43,38 C39,34 33,35.4 31,42 C29,50 31,58 33,64 C34,70 32,88 30,104 C18,92 8,60 12,30 C13,14 20,0 30,-10 Z','haare'],
+    ['M30,-10 L78,-10 C84,-1 87.6,8 89,17 C80,12 70,12 62,16 L44,6 Z','#686868'],
+    ['M12,30 C8,60 18,92 30,104 C32,88 34,70 33,64 L22,50 Z','haareDunkel'],
+  ],
+};
+
+// ---------------------------------------------------------------------------------------------------
+// FIGUR von der Seite. Einheit: Körpergröße = 100. Blick nach rechts (+x), aufrecht = −y.
+// Glieder zeigen in ihrem eigenen System nach +x; Winkel 90° = hängt gerade nach unten.
+// ---------------------------------------------------------------------------------------------------
+const FIG = {
+  rumpf: [ // Hüftgelenk = (0,0), Schulter = (0.5,−29)
+    ['M-5.6,3 C-7.6,-5 -8.4,-15 -7.6,-23 C-7,-29 -4.4,-33.4 0.6,-33.8 C5,-34 7.8,-31 8.2,-26 C8.6,-20 7.4,-13 6.8,-7 C6.4,-3 6.6,1.6 5.4,4.4 C3,7.6 -3.6,7 -5.6,3 Z','arm'],
+    ['M0.6,-33.8 C5,-34 7.8,-31 8.2,-26 C8.6,-20 7.4,-13 6.8,-7 L1,-18 Z','armHell'],
+    ['M-5.6,3 C-7.6,-5 -8.4,-15 -7.6,-23 L-1.4,-9 L0,6.4 C-2.4,6.4 -4.6,5.2 -5.6,3 Z','armDunkel'],
+  ],
+  kopf: [ // Ursprung = Halsansatz (auf dem Rumpf), Kopfmitte bei (1.2,−10)
+    ['M-2.6,1.6 L-2.4,-5 L3.4,-4 L3.6,1.6 Z','handDunkel'],                                        // Hals
+    ['M-5.2,-9.6 C-5.6,-14 -2.4,-17 1.4,-17 C5,-17 7.2,-14.8 7.4,-12 C7.4,-11.2 7.2,-10.8 7.4,-10.2 L8.8,-8 C9,-7.4 8.6,-7 8,-7 L7.4,-6.9 C7.2,-6.2 7.6,-5.8 7.4,-5.2 C7.6,-4.6 7.4,-4 7,-3.6 C7.2,-2.4 6.4,-1.4 5,-1.2 L2.2,-1.2 C-1.8,-1.6 -4.8,-5 -5.2,-9.6 Z','hand'],
+    ['M7,-3.6 C7.2,-2.4 6.4,-1.4 5,-1.2 L2.2,-1.2 C-0.4,-1.4 -2.6,-3 -3.8,-5.2 L3,-5.6 Z','handDunkel'],   // Kiefer
+    ['M-5.2,-9.6 C-5.6,-14 -2.4,-17 1.4,-17 C5,-17 7.2,-14.8 7.4,-12.4 C5,-13.6 2.6,-13.4 1,-12 C0,-10.4 0.2,-8.6 -0.6,-7 C-1.6,-7.6 -2.6,-7 -2.6,-5.6 C-2.6,-4.6 -2.2,-3.8 -2.6,-3.2 C-4,-4.8 -5,-7 -5.2,-9.6 Z','haare'],
+    ['M-5.2,-9.6 C-5.6,-14 -2.4,-17 1.4,-17 L-1,-10 Z','haareDunkel'],
+    ['M4.6,-10.4 L6.6,-10.8 L6.4,-9.6 L4.8,-9.5 Z','auge'],
+  ],
+  oberarm:  glied(16.5,3.5,2.9,'arm','armHell','armDunkel'),
+  unterarm: glied(15,2.9,2.3,'arm','armHell','armDunkel'),
+  oberarmF: glied(16.5,3.4,2.8,'fern',null,'fernDunkel'),
+  unterarmF:glied(15,2.8,2.2,'fern',null,'fernDunkel'),
+  schenkel: glied(24,5.6,4.2,'arm','armHell','armDunkel'),
+  wade:     glied(23,4.2,2.6,'arm','armHell','armDunkel'),
+  schenkelF:glied(24,5.4,4.1,'fern',null,'fernDunkel'),
+  wadeF:    glied(23,4.1,2.5,'fern',null,'fernDunkel'),
+  // Hand: Handgelenk = (0,0). Handteller + Daumen sind fest, die Finger werden einzeln gezeichnet (können nesteln).
+  handteller: [['M-0.6,-2.4 C1.4,-3 3.6,-3.1 5.2,-2.7 L5.6,2.5 C3.6,2.9 1.4,2.8 -0.6,2.4 Z','hand']],
+  finger: [[kapsel(0,0,4.6,1.05,0.85),'hand']],
+  fingerHell: [[kapsel(0,0,4.6,1.05,0.85),'handHell']],
+  daumen: [[kette(1,-1.4,-52,[[3.4,1.5,1.2,0],[2.8,1.15,0.95,34]]),'handHell']],
+  handF: [['M-0.6,-2.2 C1.6,-2.8 4.6,-2.8 6.4,-2.2 C8.4,-1.6 9.6,-0.4 9.4,0.8 C9.2,2 7.4,2.4 5.4,2.4 C3.4,2.6 1.4,2.4 -0.6,2.2 Z','handFern']],
+  // Fuß: Knöchel = (0,0), Zehen nach +x, Sohle bei y = 3.4
+  fuss: [['M-2.5,-2 C-3.4,0.4 -3.4,2.6 -2.6,3.4 L8.2,3.4 C9.8,3.4 10.2,2.2 9,1.4 C7,0.2 4.4,-0.8 2.4,-2.4 Z','hand'],
+         ['M-2.6,3.4 L8.2,3.4 C9.8,3.4 10.2,2.2 9,1.4 L1,1.6 Z','handDunkel']],
+  fussF:[['M-2.5,-2 C-3.4,0.4 -3.4,2.6 -2.6,3.4 L8.2,3.4 C9.8,3.4 10.2,2.2 9,1.4 C7,0.2 4.4,-0.8 2.4,-2.4 Z','handFern']],
+};
+
+// ---------------------------------------------------------------------------------------------------
+// FIGUR von vorn (Sturz). Füße bei y = 0, Scheitel bei y = −100.
+// ---------------------------------------------------------------------------------------------------
+const VORN = {
+  rumpf: [
+    ['M-8.6,-49 C-9,-56 -7.6,-62 -8.2,-68 C-8.8,-74 -11.4,-77.6 -11,-81 C-10.4,-84 -6,-85.4 -2.6,-85.6 L2.6,-85.6 C6,-85.4 10.4,-84 11,-81 C11.4,-77.6 8.8,-74 8.2,-68 C7.6,-62 9,-56 8.6,-49 C8,-45 -8,-45 -8.6,-49 Z','arm'],
+    ['M-11,-81 C-10.4,-84 -6,-85.4 -2.6,-85.6 L2.6,-85.6 L-3,-66 Z','armHell'],
+    ['M11,-81 C11.4,-77.6 8.8,-74 8.2,-68 C7.6,-62 9,-56 8.6,-49 C8.4,-47.4 5,-46.4 1,-46.2 L3,-70 Z','armDunkel'],
+  ],
+  kopf: [ // Ursprung = Halsansatz (0,−85.6 der Figur)
+    ['M-2.4,1 L-2.4,-4 L2.4,-4 L2.4,1 Z','handDunkel'],
+    ['M-5.4,-9.4 C-5.6,-13.6 -3,-15.6 0,-15.6 C3,-15.6 5.6,-13.6 5.4,-9.4 C5.2,-5.4 3,-2.2 0,-2.2 C-3,-2.2 -5.2,-5.4 -5.4,-9.4 Z','hand'],
+    ['M0,-2.2 C3,-2.2 5.2,-5.4 5.4,-9.4 L1,-8 Z','handDunkel'],
+    ['M-5.4,-9 C-5.8,-13.8 -3,-16 0,-16 C3,-16 5.8,-13.8 5.4,-9 C4.6,-11.4 2.6,-12.4 0.6,-12.2 C-2,-12 -4.4,-11.4 -5.4,-9 Z','haare'],
+  ],
+  oberarm:  glied(15.5,3.2,2.7,'arm','armHell','armDunkel'),
+  unterarm: glied(14,2.7,2.1,'arm','armHell','armDunkel'),
+  hand: [['M-0.6,-2.1 C1.6,-2.7 4.4,-2.7 6.2,-2.2 C8,-1.6 9,-0.4 8.8,0.8 C8.6,2 7,2.3 5.2,2.3 C3.2,2.5 1.4,2.3 -0.6,2.1 Z','hand'],
+         [kette(1,1.2,48,[[3.2,1.4,1.1,0],[2.4,1.1,0.9,-30]]),'handHell'],
+         ['M5.2,2.3 C7,2.3 8.6,2 8.8,0.8 L4.4,0.6 Z','handDunkel']],
+  schenkel: glied(24,4.7,3.8,'arm','armHell','armDunkel'),
+  wade:     glied(22.4,3.8,2.5,'arm','armHell','armDunkel'),
+  fuss: [['M-2.6,-1 C-3,1 -3.4,2.6 -3,3.4 L3.6,3.4 C4.4,2.6 3.4,0.4 2.6,-1 Z','hand'],['M-3,3.4 L3.6,3.4 C4,3 3.8,2 3.4,1.2 L-1,1.6 Z','handDunkel']],
+};
+
+// ====================================================================================================
+// Bewegungs-Kurven
+// ====================================================================================================
+const E = {
+  inOut: f => f<=0?0:f>=1?1:0.5-0.5*Math.cos(Math.PI*f),
+  ein: f => f<=0?0:f>=1?1:f*f*f,
+  aus: f => f<=0?0:f>=1?1:1-(1-f)**3,
+  /** gedämpftes Nachfedern nach einem Aufprall: startet bei 0, schwingt aus */
+  feder: f => f<=0?0: Math.exp(-6*f)*Math.sin(f*Math.PI*3.2),
+  abschnitt: (t,a,b) => Math.min(1,Math.max(0,(t-a)/(b-a))),
+};
+const mix=(a,b,f)=>a+(b-a)*f;
+const TAU=2*Math.PI;
+/** Unregelmäßiges Zucken −1..1, Schleife nahtlos (ganzzahlige Frequenzen). */
+const zucken=(t,f,k=0)=> 0.7*Math.sin(TAU*t*f+k)+0.3*Math.sin(TAU*t*(f+2)+1.3+k);
+
+// ====================================================================================================
+// Maler: zeichnet in Welt-Koordinaten (200 × 140)
+// ====================================================================================================
+const pfadMerker = new Map();
+const pfad = d => { let p=pfadMerker.get(d); if(!p){ p=new Path2D(d); pfadMerker.set(d,p); } return p; };
+
+function welt(c, W){ const s=W/200;
+  const w={ c, alpha:1,
+    fill(d,farbe){ c.globalAlpha=w.alpha; farbe=w.einfarbig||farbe; c.fillStyle=F[farbe]||farbe; c.fill(pfad(d)); },
+    teil(t){ for(const [d,f] of t) w.fill(d,f); },
+    an(x,y,grad,sk,fn){ c.save(); c.translate(x,y); c.rotate(grad*RAD); c.scale(sk,sk); fn(); c.restore(); },
+    spiegelY(fn){ c.save(); c.scale(1,-1); fn(); c.restore(); },
+    spiegelX(fn){ c.save(); c.scale(-1,1); fn(); c.restore(); },
+    kreis(x,y,r,farbe){ c.globalAlpha=w.alpha; c.fillStyle=F[farbe]||farbe; c.beginPath(); c.arc(x,y,r,0,TAU); c.fill(); },
+    ring(x,y,r,breite,farbe){ c.globalAlpha=w.alpha; c.strokeStyle=F[farbe]||farbe; c.lineWidth=breite; c.beginPath(); c.arc(x,y,r,0,TAU); c.stroke(); },
+
+    /** Uhr von oben auf dem Handgelenk (großer Arm): Armband quer, schwarzes Gehäuse, weißer Ring. */
+    uhrOben(x=-13){
+      w.fill(`M${x-7},-11.4 C${x-3},-12.6 ${x+3},-12.6 ${x+7},-11.4 L${x+7},11.4 C${x+3},12.6 ${x-3},12.6 ${x-7},11.4 Z`,'band');
+      w.fill(`M${x-7},-11.4 C${x-3},-12.6 ${x+3},-12.6 ${x+7},-11.4 L${x+7},-6 L${x-7},-6 Z`,'#3A3A3A');
+      w.kreis(x,0,11.6,'gehaeuse'); w.ring(x,0,9.3,1.7,'weiss'); },
+    /** Uhr von der Seite: Armband um das Handgelenk, Gehäuse als flache Scheibe auf der Oberseite (−y). */
+    uhrSeite(x=-13, oben=-10.8){
+      w.fill(`M${x-6},${oben-0.8} L${x+6},${oben-0.8} L${x+6},${-oben+1} L${x-6},${-oben+1} Z`,'band');
+      w.fill(`M${x-6},${-oben-5} L${x+6},${-oben-5} L${x+6},${-oben+1} L${x-6},${-oben+1} Z`,'#222222');
+      w.fill(`M${x-9},${oben-0.6} C${x-9.6},${oben-5} ${x-7.6},${oben-6.4} ${x-5},${oben-6.4} L${x+5},${oben-6.4} C${x+7.6},${oben-6.4} ${x+9.6},${oben-5} ${x+9},${oben-0.6} Z`,'#444444');
+      w.fill(`M${x-6.6},${oben-6.4} L${x+6.6},${oben-6.4} L${x+7.4},${oben-4.8} L${x-7.4},${oben-4.8} Z`,'#EDEDED'); },
+    /** kleine Uhr am Unterarm einer Figur (Unterarm zeigt nach +x, Länge l). */
+    uhrKlein(l, r){
+      w.fill(`M${z(l-4.2)},${z(-r-0.5)} L${z(l-1)},${z(-r-0.4)} L${z(l-1)},${z(r+0.4)} L${z(l-4.2)},${z(r+0.5)} Z`,'band');
+      w.kreis(l-2.6,0,3.1,'gehaeuse'); w.ring(l-2.6,0,2.25,0.7,'weiss'); },
+
+    /** Großer Unterarm mit Hand: Ellbogen p, Richtung grad, Länge L. */
+    arm(p,grad,L,hand,{uhr='oben',sk=1,spiegelY=false,alpha=1,knick=0,gelenk=false}={}){ const r=grad*RAD;
+      w.alpha=alpha;
+      w.an(p[0]+Math.cos(r)*L*sk, p[1]+Math.sin(r)*L*sk, grad, sk, ()=>{
+        const inhalt=()=>{ w.teil(TEIL.unterarm(L)); if(gelenk) w.kreis(0.5,0,9.8,'hand'); if(hand) w.an(0,0,knick,1,()=>w.teil(hand));
+          if(uhr==='oben') w.uhrOben(); if(uhr==='seite') w.uhrSeite(); };
+        spiegelY ? w.spiegelY(inhalt) : inhalt(); });
+      w.alpha=1; },
+
+    dreieck(x,y,grad,gr=1,alpha=1){ w.alpha=Math.min(1,Math.max(0,alpha)); w.an(x,y,grad,gr,()=>w.fill('M9,0 L-5,-8 L-5,8 Z','blau')); w.alpha=1; },
+    /** blaue Aufprall-Dreiecke im Fächer */
+    aufprall(x,y,st,grad=-90){ if(st<=0.02) return; for(const d of [-42,0,42]){ const r=(grad+d)*RAD, a=13+ (1-st)*9;
+      w.dreieck(x+Math.cos(r)*a, y+Math.sin(r)*a, grad+d, 0.72, Math.min(1,st*1.6)); } },
+    /** blaues Schild mit Text; passt die Breite an den Text an und verkleinert lange Texte. */
+    pille(x,y,text){ if(!text) return; let gr=10.5; c.font=`600 ${gr}px system-ui,sans-serif`; let b=c.measureText(text).width;
+      if(b>116){ gr*=116/b; c.font=`600 ${gr}px system-ui,sans-serif`; b=116; }
+      const h=8.5, hb=b/2+9;
+      c.globalAlpha=1; c.fillStyle=F.blau; c.beginPath(); c.roundRect(x-hb,y-h,2*hb,2*h,h); c.fill();
+      c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; c.fillText(text,x,y+0.4); },
+
+    /**
+     * Figur von der Seite. p: x,y = Hüfte; sk; neig = Rumpfneigung (0 = aufrecht, −90 = liegt auf dem Rücken, Kopf links);
+     * kopf = Kopfdrehung; armN/armF = [Schulter, Ellbogen, Hand] (N = nah beim Betrachter, mit Uhr; F = fern);
+     * beinN/beinF = [Hüfte, Knie, Fuß]; finger = [w1,w2,w3] Fingerwinkel der nahen Hand.
+     * Alle Winkel relativ zum Elternteil; Arm/Bein 90 = in Rumpfrichtung nach unten.
+     */
+    figur(p){ const {x,y,sk=1,neig=0,kopf=0,armN,armF,beinN,beinF,finger=[10,13,16],uhr=true}=p;
+      const bein=(g,fern)=>{ w.an(0,0,g[0],1,()=>{ w.teil(fern?FIG.schenkelF:FIG.schenkel);
+        w.an(24,0,g[1],1,()=>{ w.teil(fern?FIG.wadeF:FIG.wade); w.an(23,0,g[2],1,()=>w.teil(fern?FIG.fussF:FIG.fuss)); }); }); };
+      w.an(x,y,neig,sk,()=>{
+        if(armF) w.an(0.5,-29,armF[0],1,()=>{ w.teil(FIG.oberarmF); w.an(16.5,0,armF[1],1,()=>{ w.teil(FIG.unterarmF); w.an(15,0,armF[2],1,()=>w.teil(FIG.handF)); }); });
+        if(beinF) bein(beinF,true);
+        w.teil(FIG.rumpf);
+        w.an(0.6,-33,kopf,1,()=>w.teil(FIG.kopf));
+        if(beinN) bein(beinN,false);
+        if(armN) w.an(0.5,-29,armN[0],1,()=>{ w.teil(FIG.oberarm); w.an(16.5,0,armN[1],1,()=>{ w.teil(FIG.unterarm);
+          w.an(15,0,armN[2],1,()=>{ w.teil(FIG.handteller);
+            w.an(5,1.5,finger[2],1,()=>w.teil(FIG.finger)); w.an(5.2,0,finger[1],1,()=>w.teil(FIG.finger)); w.an(5,-1.5,finger[0],1,()=>w.teil(FIG.fingerHell));
+            w.teil(FIG.daumen); });
+          if(uhr) w.uhrKlein(15,2.3); }); });
+      }); },
+
+    /** Bett von der Seite: Matratze (Oberkante yo), Kissen links oder rechts, Gestell. delle = Einfedern bei xd. */
+    bett(yo, kissenLinks, delle=0, xd=100){
+      w.an(0,yo,0,1,()=>{
+        w.fill('M14,6 C14,2 16,0 20,0 L180,0 C184,0 186,2 186,6 L186,17 L14,17 Z','tischHell');
+        w.fill('M14,9 L186,6 L186,17 L14,17 Z','tisch');
+        w.fill('M10,17 L190,17 L190,22 L10,22 Z','moebel');
+        w.fill('M18,22 L26,22 L25,27 L19,27 Z','moebel'); w.fill('M174,22 L182,22 L181,27 L175,27 Z','moebel');
+      });
+      if(delle>0.05) w.an(xd,yo,0,1,()=>w.fill(`M-34,0 C-14,${z(delle)} 14,${z(delle)} 34,0 Z`,'#000'));
+      w.an(kissenLinks?18:142, yo, 0,1,()=>{
+        w.fill('M0,-1 C-1,-7 2,-10.4 7,-10.4 L33,-10.4 C38,-10.4 41,-7 40,-1 C39,1.4 1,1.4 0,-1 Z','#4C4C4C');
+        w.fill('M0,-1 C8,-4 30,-5 40,-1 C39,1.4 1,1.4 0,-1 Z','#414141'); }); },
+  };
+  c.save(); c.scale(s,s); return w; }
+
+// ====================================================================================================
+// Die Szenen (t = 0..1, eine Schleife)
+// ====================================================================================================
+const SZ = {
+  /** Von oben: Unterarm mit Uhr liegt entspannt auf dem Tisch; zwei blaue Balken = stillhalten. */
+  ruhig(w,t){
+    w.fill('M40,34 C40,28 44,24 50,24 L214,24 L214,128 L50,128 C44,128 40,124 40,118 Z','tisch');     // Tischplatte
+    w.fill('M40,34 C40,28 44,24 50,24 L214,24 L214,52 L40,96 Z','tischHell');
+    const atem=Math.sin(t*TAU), y=77+0.5*atem;
+    w.einfarbig='#1C1C1C'; w.arm([-71,y+4.5],0,128,TEIL.handOben,{sk:1.32,uhr:'keine'}); w.einfarbig=null;   // Schatten unter dem Arm
+    w.fill('M0,50 L40,50 L40,112 L0,112 Z','#000');
+    w.arm([-74,y],0,128,TEIL.handOben,{sk:1.32, knick:0.8*atem});
+    const a=0.5+0.5*E.inOut(0.5+0.5*Math.sin(t*TAU-1.2));
+    w.alpha=a; w.fill('M91,7 h6.4 v15 h-6.4 Z','blau'); w.fill('M102.6,7 h6.4 v15 h-6.4 Z','blau'); w.alpha=1; },
+
+  /** Von der Seite, Ausschnitt Kopf bis Knie: geht auf der Stelle, der Arm mit Uhr pendelt aus der Schulter. */
+  gehen(w,t){ const ph=t*TAU, s=Math.sin(ph), s2=Math.sin(ph-0.5);
+    const wipp=1.2*Math.cos(2*ph);
+    const armN=[90-24*s, -14-10*s2-8*Math.max(0,s2), -6], armF=[90+22*s, -14+10*s2, -6];
+    const beinN=[90+20*s, 10+16*Math.max(0,-Math.cos(ph+0.6)), -90], beinF=[90-20*s, 10+16*Math.max(0,Math.cos(ph+0.6)), -90];
+    w.figur({x:96,y:86+wipp,sk:1.9,neig:3,kopf:-2,armN,armF,beinN,beinF,finger:[24,28,32]});
+    const vor=Math.cos(ph);
+    w.dreieck(52,112,180,0.9,Math.max(0,vor)); w.dreieck(150,104,0,0.9,Math.max(0,-vor)); },
+
+  /** Kopf im Profil, die Hand putzt mit kleinen schnellen Bewegungen hin und her. */
+  zaehne(w,t){ const ph=t*TAU;
+    const dx=5.5*Math.sin(ph), dy=0.9*Math.sin(ph*2), dreh=2.5*Math.sin(ph+0.5);
+    w.teil(TEIL.kopfGross);
+    w.an(149+dx, 78+dy, 3+dreh, 1, ()=>{
+      w.teil(TEIL.buerste);
+      w.an(19,11,222,1.04,()=>w.spiegelY(()=>{ w.teil(TEIL.unterarm(86)); w.uhrOben(-19); }));                           // Unterarm nach rechts unten
+      w.teil(TEIL.griff); });
+    w.dreieck(128,42,180,0.8,0.35+0.65*Math.max(0,-Math.cos(ph))); w.dreieck(168,42,0,0.8,0.35+0.65*Math.max(0,Math.cos(ph))); },
+
+  /** Arm hängt nach unten, die lockere Faust schüttelt schnell hin und her. */
+  zittern(w,t,hinweis){ const ph=t*TAU;
+    const amp=12*(0.85+0.15*Math.sin(ph));
+    const a=tt=>amp*Math.sin(tt*TAU*4);
+    const ell=[100,-52];
+    for(const d of [0.05,0.025]) w.arm(ell,90+a(t-d),80,TEIL.faust,{sk:1.3,alpha:0.13,uhr:'keine'});
+    w.arm(ell,90+a(t),80,TEIL.faust,{sk:1.3,knick:-0.5*a(t-0.03)});
+    const r=(90+a(t))*RAD, hx=ell[0]+Math.cos(r)*122, hy=ell[1]+Math.sin(r)*122;
+    w.dreieck(hx-48,hy,180,0.85,0.45+0.55*Math.max(0,-Math.cos(ph*4))); w.dreieck(hx+48,hy,0,0.85,0.45+0.55*Math.max(0,Math.cos(ph*4)));
+    w.pille(100,127,hinweis); },
+
+  /** Zwei Hände von der Kante: offen halten → beschleunigen → Aufprall → federn zurück. */
+  klatschen(w,t){
+    let auf;
+    if(t<0.25) auf=1;
+    else if(t<0.5) auf=1-E.ein(E.abschnitt(t,0.25,0.5));
+    else auf=E.aus(E.abschnitt(t,0.5,0.85))-0.08*E.feder(E.abschnitt(t,0.5,1));
+    auf=Math.max(0,auf);
+    const sk=1.42, L=92, d=14+auf*5;                                                               // Unterarme laufen V-förmig zu den Ellbogen
+    for(const s of [-1,1]){ const a=(-90-s*d), wx=100+s*(9.2*sk+auf*27), wy=112;
+      w.arm([wx-Math.cos(a*RAD)*L*sk, wy-Math.sin(a*RAD)*L*sk], a, L, TEIL.handKante,
+        {sk, uhr:s<0?'seite':'keine', spiegelY:s>0, knick:-d-auf*12, gelenk:true}); }
+    const st=t>=0.5?1-E.abschnitt(t,0.5,0.76):0;
+    w.aufprall(100,30,st); },
+
+  /** Abwechselnd mit der Faust und mit der flachen Hand auf den Tisch schlagen. */
+  tisch(w,t){
+    w.fill('M0,108 L200,108 L200,140 L0,140 Z','tisch'); w.fill('M0,108 L200,108 L200,113 L0,113 Z','tischHell');
+    const flach=t>=0.5, u=flach?(t-0.5)*2:t*2;
+    let h;
+    if(u<0.4) h=E.aus(E.abschnitt(u,0,0.4));
+    else if(u<0.5) h=1;
+    else if(u<0.6) h=1-E.ein(E.abschnitt(u,0.5,0.6));
+    else h=Math.max(0,0.12*E.feder(E.abschnitt(u,0.6,1)));
+    const ell=[-36,flach?99:95];
+    w.arm(ell,-h*27,140,flach?TEIL.handFlach:TEIL.faustRuecken,{sk:1.02,uhr:flach?'seite':'oben',knick:flach?-h*16:h*8});
+    const st=u>=0.6?1-E.abschnitt(u,0.6,0.84):0;
+    w.aufprall(flach?158:146,94,st); },
+
+  /** Steht (von vorn) auf dem Bett, kippt seitlich auf die Matratze und bleibt liegen. */
+  sturz(w,t){ if(t>=0.5) return SZ.sturzRuecken(w,(t-0.5)*2); t*=2;
+    const lande=E.abschnitt(t,0.5,1);
+    const delle=t>=0.5?Math.max(0,4.5*Math.exp(-6*lande)*Math.cos(lande*Math.PI*3)):0;
+    w.bett(110,false,delle,122);
+    let wkl;
+    if(t<0.14) wkl=0;
+    else if(t<0.24) wkl=-5*E.inOut(E.abschnitt(t,0.14,0.24));
+    else if(t<0.5) wkl=-5+91*Math.pow(E.abschnitt(t,0.24,0.5),2.3);
+    else wkl=86-2.5*E.feder(lande);
+    const fall=E.inOut(E.abschnitt(t,0.24,0.5)), lieg=E.inOut(E.abschnitt(t,0.5,0.72)), ueber=E.inOut(E.abschnitt(t,0.36,0.5));
+    const schwank=t<0.24?E.inOut(E.abschnitt(t,0.14,0.24)):1-fall;                               // Arme rudern beim Gegenschwung
+    const sk=1.03;
+    // gekippt wird über die Außenkante des rechten Fußes
+    w.an(70,110+delle*0.4+4*fall,wkl,sk,()=>{ w.c.translate(-7,0);
+      const bein=(x,hue,knie)=>w.an(x,-48.4,90+hue,1,()=>{ w.teil(VORN.schenkel); w.an(24,0,knie,1,()=>{ w.teil(VORN.wade); w.an(22.4,0,-90,1,()=>w.teil(VORN.fuss)); }); });
+      const hops=E.feder(lande);
+      bein(4.6, mix(-3,2,fall), 0); bein(-4.6, mix(3,-5,lieg)+9*hops, 8*lieg+10*hops);
+      const arm=(x,sch,ell,uhr)=>w.an(x,-81.6,sch,1,()=>{ w.teil(VORN.oberarm); w.an(15.5,0,ell,1,()=>{ w.teil(VORN.unterarm);
+        w.an(14,0,0,1,()=>w.teil(VORN.hand)); if(uhr) w.uhrKlein(14,2.1); }); });
+      // linker Arm (Uhr): rudert hoch, liegt am Ende vor dem Körper
+      arm(-10.4, mix(mix(98,150,schwank),mix(150,50,lieg),fall)+8*hops, mix(mix(-6,-30,schwank),mix(-30,60,lieg),fall), true);
+      w.teil(VORN.rumpf);
+      w.an(0,-85.6,mix(0,-10,fall)+mix(0,16,lieg),1,()=>w.teil(VORN.kopf));
+      // rechter Arm: streckt sich in Fallrichtung zum Abfangen
+      arm(10.4, mix(mix(82,60,schwank),mix(-10,-93,ueber),fall), mix(mix(6,10,schwank),mix(-10,-22,ueber),fall), false);
+    });
+    if(t>0.18&&t<0.44) w.dreieck(132,40,52,0.95,Math.min(1,E.abschnitt(t,0.18,0.26)*2)*(1-E.abschnitt(t,0.37,0.44)));
+    const st=t>=0.5?1-E.abschnitt(t,0.5,0.74):0;
+    w.aufprall(124,88,st); },
+
+  /** Zweite Hälfte von STURZ: steht von der Seite gesehen auf dem Bett und fällt nach hinten auf den Rücken. */
+  sturzRuecken(w,t){
+    const lande=E.abschnitt(t,0.5,1), hops=E.feder(lande);
+    const delle=t>=0.5?Math.max(0,4.5*Math.exp(-6*lande)*Math.cos(lande*Math.PI*3)):0;
+    w.bett(110,false,delle,124);
+    let neig;                                                                                     // 0 = steht, −88 = liegt auf dem Rücken
+    if(t<0.14) neig=0;
+    else if(t<0.24) neig=4*E.inOut(E.abschnitt(t,0.14,0.24));
+    else if(t<0.5) neig=4-92*Math.pow(E.abschnitt(t,0.24,0.5),2.3);
+    else neig=-88+2.5*hops;
+    const fall=E.inOut(E.abschnitt(t,0.24,0.5)), lieg=E.inOut(E.abschnitt(t,0.5,0.72));
+    const schwank=t<0.24?E.inOut(E.abschnitt(t,0.14,0.24)):1-fall;
+    const sk=1.03, h=50.2*sk, r=neig*RAD;
+    // gespiegelt gezeichnet (Blick nach links), gekippt wird über die Fersen; Kopf landet rechts auf dem Kissen
+    w.an(70,110+delle*0.4,0,1,()=>w.spiegelX(()=>w.figur({
+      x:h*Math.sin(r)-2*sk, y:-h*Math.cos(r)-7.4*sk*Math.pow(E.abschnitt(t,0.38,0.5),2), sk, neig, kopf:mix(0,14,fall)-mix(0,20,lieg),
+      armF:[mix(mix(92,60,schwank),mix(20,100,lieg),fall), mix(-8,-30,fall), -6],
+      beinF:[mix(90,86,fall)-22*hops, mix(2,10,lieg)+16*hops, -86],
+      beinN:[mix(90,84,fall)-30*hops, mix(2,16,lieg)+22*hops, -84],
+      armN:[mix(mix(94,56,schwank),mix(-6,84,lieg),fall)-14*hops, mix(mix(-8,-24,schwank),mix(-36,-14,lieg),fall), -8],
+      finger:[26,30,34]})));
+    if(t>0.18&&t<0.44) w.dreieck(132,40,52,0.95,Math.min(1,E.abschnitt(t,0.18,0.26)*2)*(1-E.abschnitt(t,0.37,0.44)));
+    const st=t>=0.5?1-E.abschnitt(t,0.5,0.74):0;
+    w.aufprall(124,84,st); },
+
+  /** Sitzt auf einem Stuhl, starrer Blick; der Unterarm mit Uhr liegt auf dem Oberschenkel, Finger nesteln, Bein zuckt minimal. */
+  sitzen(w,t,hinweis){
+    w.fill('M30,133 L170,133 L170,136 L30,136 Z','tisch');
+    w.fill('M57,50 C57,47.6 62.6,47.6 62.6,50 L64,104 L57,104 Z','tischHell');                    // Lehne
+    w.fill('M56,103 L114,103 C116,103 116,109 114,109 L56,109 Z','tischHell');                     // Sitz
+    w.fill('M56,106.4 L115,106.4 L114,109 L56,109 Z','tisch');
+    w.fill('M59,109 L64,109 L63,133 L60,133 Z','tisch'); w.fill('M106,109 L111,109 L110,133 L107,133 Z','tisch');
+    const z1=zucken(t,3), z2=zucken(t,2,0.8), z3=zucken(t,5,2.1);
+    const ruck=Math.max(0,z2);
+    w.figur({x:78,y:95.6,sk:1.4,neig:-2+0.5*z2,kopf:1,
+      armF:[84,-52,-8], beinF:[-3,84,-88],
+      beinN:[1-1.2*ruck,88+2.5*ruck,-89-5*ruck],
+      armN:[79+1.5*z1,-62+4*z1,-6+7*z3],
+      finger:[8+18*Math.max(0,z3),14+20*Math.max(0,zucken(t,4,1.0)),20+18*Math.max(0,zucken(t,6,0.3))]});
+    w.dreieck(133,73,-38,0.55,0.25+0.75*Math.max(0,z3)); w.dreieck(137,90,22,0.55,0.25+0.75*Math.max(0,-z3));
+    w.pille(100,13,hinweis); },
+
+  /** Liegt auf dem Rücken im Bett: Arme und Beine zucken rhythmisch, zum Ende der Schleife immer langsamer. */
+  liegen(w,t,hinweis){
+    w.bett(109,true);
+    const ph=TAU*5*(1-Math.pow(1-t,1.7));                                                         // 5 Zuckungen, werden langsamer
+    const zk=p=>{ const s=0.5-0.5*Math.cos(p); return s*s*(3-2*s); };                              // 0..1, kurz gebeugt, länger gestreckt
+    const a=zk(ph), b=zk(ph-1.1), c2=zk(ph-0.5), kraft=0.75+0.25*t;
+    w.figur({x:97,y:98-0.8*a,sk:1.5,neig:-90-1.5*a,kopf:6-7*c2,
+      armF:[62-30*b*kraft,-50-50*b,-10], beinF:[80-34*b*kraft,22+52*b*kraft,-74],
+      beinN:[84-36*a*kraft,14+58*a*kraft,-78],
+      armN:[72-38*c2*kraft,-34-64*c2,-8-10*c2],
+      finger:[30,36,42]});
+    w.dreieck(62,50,-90,0.7,0.2+0.8*c2); w.dreieck(146,58,-90,0.7,0.2+0.8*a);
+    w.pille(100,13,hinweis); },
+};
+
+// ====================================================================================================
+// Seite aufbauen
+// ====================================================================================================
+const S=[['ruhig','Ruhig',3000,[0,0.25,0.5,0.75]],['gehen','Gehen',1150,[0,0.25,0.5,0.75]],['zaehne','Zähneputzen',520,[0,0.25,0.5,0.75]],
+  ['zittern','Zittern',1600,[0,0.06,0.13,0.19]],['klatschen','Klatschen',900,[0.1,0.4,0.5,0.7]],['tisch','Auf den Tisch hauen',3000,[0.2,0.3,0.7,0.8]],
+  ['sturz','Sturz',7200,[0.03,0.1,0.17,0.22,0.25,0.4]],['sitzen','Sitzen',2400,[0,0.2,0.45,0.7]],['liegen','Liegen',2000,[0.03,0.08,0.3,0.55,0.75,0.92]]];
+const HINWEIS='Anfall nachstellen';
+const q=new URLSearchParams(location.search), fest=q.has('t')?parseFloat(q.get('t')):null, nur=q.get('nur');
+const r=document.getElementById('r'), alle=[];
+function leinwand(b){ const cv=document.createElement('canvas'); cv.width=b*2; cv.height=Math.round(b*0.7)*2; cv.style.width=b+'px'; cv.style.height=Math.round(b*0.7)+'px'; return cv; }
+function male(k,cv,t){ const c=cv.getContext('2d'); c.setTransform(1,0,0,1,0,0); c.clearRect(0,0,cv.width,cv.height);
+  const w=welt(c,cv.width); try{ SZ[k](w,t,HINWEIS); }catch(e){ console.error(k,e); document.title='FEHLER '+k+': '+e.message; } c.restore(); c.globalAlpha=1; }
+
+if(q.has('blatt')){ // Einzelbilder: je Szene mehrere Zeitpunkte
+  r.className='blatt'; r.style.gridTemplateColumns='110px repeat(6,192px)';
+  const SB=S.flatMap(e=>e[0]==='sturz'?[['sturz','Sturz seitlich',0,e[3]],['sturz','Sturz auf den Rücken',0,e[3].map(x=>x+0.5)]]:[e]);
+  for(const [k,n,d,zeiten] of SB){ if(nur&&!nur.split(',').includes(k)) continue;
+    r.insertAdjacentHTML('beforeend',`<div class=name>${n}</div>`);
+    for(let i=0;i<6;i++){ const zelle=document.createElement('div'); r.appendChild(zelle); if(i>=zeiten.length) continue;
+      const u=document.createElement('div'); u.className='uhr'; const cv=leinwand(184); u.appendChild(cv); zelle.appendChild(u);
+      zelle.insertAdjacentHTML('beforeend',`<small>t = ${zeiten[i]}</small>`); male(k,cv,zeiten[i]); } }
+} else {
+  for(const [k,n,d] of S){ if(nur&&!nur.split(',').includes(k)) continue;
+    const karte=document.createElement('div'); karte.className='karte';
+    const u=document.createElement('div'); u.className='uhr'; const cv=leinwand(230); u.appendChild(cv);
+    u.insertAdjacentHTML('beforeend',`<div class=text>${n}</div>`);
+    const h=document.createElement('div'); h.className='handy'; const cv2=leinwand(q.has('gross')?560:230); h.appendChild(cv2);
+    if(!q.has('gross')) karte.appendChild(u); karte.appendChild(h); r.appendChild(karte); alle.push([k,cv,cv2,d]); }
+  const t0=performance.now();
+  (function bild(ms){ for(const [k,cv,cv2,d] of alle){ const t=fest??(((ms||t0)-t0)%d)/d; if(!q.has('gross')) male(k,cv,t); male(k,cv2,t); }
+    if(fest===null) requestAnimationFrame(bild); })();
+}
+</script></body></html>

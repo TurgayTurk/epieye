@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- EpiEye: Auge, in der Iris eine EKG-Zacke (R-Zacke) -->
+    <path android:pathData="M20,54 Q54,20 88,54 Q54,88 20,54 Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="4.5" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M32.31,40.98 L28.46,34.55 M43.08,36.14 L40.93,28.95 M54.00,34.50 L54.00,27.00 M64.92,36.14 L67.07,28.95 M75.69,40.98 L79.54,34.55" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <path android:pathData="M39,54 A15,15 0 1,1 69,54 A15,15 0 1,1 39,54 Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:fillColor="#00000000"/>
+    <path android:pathData="M33,57 L41,57 Q43.5,53 46,57 L49,57 L51,60 L54,35 L57,68 L59.5,57 L62,57 Q65.5,51 69,57 L75,57" android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+</vector>
