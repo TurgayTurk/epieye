@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.turgayturk.epieye"
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.9.0"   // bei jedem Release erhöhen (Uhr und Handy gleich), versionCode +1
+        versionCode = 2
+        versionName = "0.9.1"   // bei jedem Release erhöhen (Uhr und Handy gleich), versionCode +1
 
     }
 

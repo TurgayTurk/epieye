@@ -795,6 +795,8 @@ These values are the **Allgemein** (general) detector, which always runs. Focal 
 | `USE_FULL_SCREEN_INTENT` | ✓ | | Open the screen on suspicion and alarm. |
 | `RECEIVE_BOOT_COMPLETED` | ✓ | | Restart monitoring after a reboot. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | | ✓ | Keep the phone app reachable in the background. |
+| `INTERNET` | | ✓ | Only for the update check against GitHub (can be switched off). |
+| `REQUEST_INSTALL_PACKAGES` | | ✓ | Install a downloaded update of the phone app — Android still asks for confirmation every time. |
 
 Without permission the app does nothing that needs it — it asks first.
 
@@ -985,6 +987,16 @@ EpiEye runs on the **watch**; the phone app is an optional companion (settings, 
 - **Phone only:** if a watch is connected but EpiEye is not installed on it, the phone shows *“Uhr-App fehlt”* (Watch app missing) instead of the status page, with step-by-step instructions, a button to open the GitHub release and *“Erneut prüfen”* (Check again).
 
 **Version:** the watch shows it under the name in the main menu (e.g. *v0.9.0 (1)*), the phone on the status page for both devices (*Version: Handy … · Uhr …*) and warns if they differ. Both devices also show it under *Über EpiEye*. When you share or copy the history from the phone, the first lines contain the app versions and device models of phone and watch — please include them in bug reports.
+
+### Updates
+
+EpiEye is not in Google Play, so updates come from the GitHub releases:
+
+- **Phone:** the app asks GitHub at most **once a day** for the latest release (`api.github.com/repos/TurgayTurk/epieye/releases/latest`). No personal data is sent — GitHub only sees the IP address, like any download. If there is a newer version, the status page shows *“Neue Version … verfügbar”* with **`Aktualisieren`** (Update): the app downloads `epieye-phone.apk` and hands it to Android's installer, which asks for confirmation. The first time, Android asks you to allow EpiEye to *install unknown apps*. Settings, contacts and history are kept (same app ID, same key). Under *Einstellungen → Über EpiEye*: switch *“Nach Updates suchen”* (Check for updates, default on) and *“Jetzt nach Updates suchen”* (Check now), which always reports the result — up to date, new version, or why the check failed.
+- **Watch:** Wear OS does not let apps install updates outside Google Play. If the watch app is older than the latest release, the phone's status page shows *“Uhr aktualisieren – so geht's”* (Update the watch – how to) with the download link and the `adb` commands to copy — the same way as the first installation, `adb install -r epieye-watch.apk` keeps all data.
+- **Without the phone app:** watch the GitHub repository (*Watch → Custom → Releases*) or use [Obtainium](https://github.com/ImranR98/Obtainium) with the repository URL.
+
+**For releases:** the assets must always be named `epieye-watch.apk` and `epieye-phone.apk`, both modules get the same `versionName` and `versionCode` + 1, and the release must not be marked as pre-release (otherwise `releases/latest` ignores it).
 
 Detection uses Wear OS *capabilities*: `epiwatch_uhr` (watch, `app/src/main/res/values/wear.xml`) and `epiwatch_handy` (phone, `mobile/src/main/res/values/wear.xml`).
 

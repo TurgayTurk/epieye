@@ -341,6 +341,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         pruefen()
+        Updates.pruefen(this, manuell = false)   // höchstens einmal am Tag, Schalter unter „Über EpiEye“
         val dc = Wearable.getDataClient(this)
         dc.addListener(datenHorcher)
         Wearable.getMessageClient(this).addListener(nachrichtHorcher)
@@ -505,6 +506,7 @@ class MainActivity : ComponentActivity() {
                 T("⚠ Uhr und Handy haben verschiedene Versionen – bitte beide APKs aus demselben Release installieren."),
                 style = MaterialTheme.typography.bodySmall, color = ORANGE
             )
+            UpdateKarte(uv)
 
             HorizontalDivider()
 
@@ -993,6 +995,20 @@ class MainActivity : ComponentActivity() {
             Ueberschrift(T("Über EpiEye"))
             Text(T("Kein Medizinprodukt – Grenzen der App, Version und Lizenz."), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { hinweisAnsehen = true }) { Text(T("Sicherheitshinweis und Lizenz")) }
+            var updatesAn by remember { mutableStateOf(Updates.an(this@MainActivity)) }
+            Schalter(T("Nach Updates suchen"), updatesAn) { updatesAn = it; Updates.anSetzen(this@MainActivity, it) }
+            Text(
+                T("Fragt höchstens einmal am Tag bei GitHub nach einer neuen Version. Dabei werden keine persönlichen Daten gesendet – GitHub sieht nur die IP-Adresse."),
+                style = MaterialTheme.typography.bodySmall
+            )
+            var sucht by remember { mutableStateOf(false) }
+            OutlinedButton(enabled = !sucht, onClick = {
+                sucht = true
+                Updates.pruefen(this@MainActivity, manuell = true) { text ->
+                    sucht = false
+                    if (text != null) android.widget.Toast.makeText(this@MainActivity, text, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }) { Text(if (sucht) T("Suche …") else T("Jetzt nach Updates suchen")) }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -1594,6 +1610,42 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Kopfzeilen für Fehlerberichte: Versionen und Geräte von Handy und Uhr. */
+    /** Hinweis auf eine neue Version (Handy: „Aktualisieren“; Uhr: Anleitung, weil Wear OS das nur per ADB erlaubt). */
+    @Composable
+    private fun UpdateKarte(uhrVersion: String) {
+        val neu = Updates.neu
+        val neueste = Updates.neuesteVersion
+        val uhrAlt = uhrVersion.isNotBlank() && neueste.isNotBlank() && Updates.vergleichen(neueste, uhrVersion) > 0
+        if (neu == null && !uhrAlt) return
+        var anleitung by remember { mutableStateOf(false) }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(T("Neue Version {0} verfügbar", neueste), fontWeight = FontWeight.Bold, color = ORANGE)
+                if (neu != null) {
+                    val p = Updates.fortschritt
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(enabled = p == null, onClick = {
+                            Updates.aktualisieren(this@MainActivity) { text ->
+                                android.widget.Toast.makeText(this@MainActivity, text, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }) { Text(if (p == null) T("Aktualisieren") else T("Lädt … {0} %", p)) }
+                        TextButton(onClick = { linkOeffnen(neu.seite) }) { Text(T("Was ist neu?")) }
+                    }
+                }
+                if (uhrAlt) {
+                    Text(T("Die Uhr-App ({0}) ist veraltet.", uhrVersion), style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { anleitung = true }) { Text(T("Uhr aktualisieren – so geht's")) }
+                }
+            }
+        }
+        if (anleitung) UhrUpdateDialog(uhrVersion, neueste) { anleitung = false }
+    }
+
+    private fun linkOeffnen(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        catch (e: Exception) { android.widget.Toast.makeText(this, T("Link konnte nicht geöffnet werden"), android.widget.Toast.LENGTH_LONG).show() }
+    }
+
     private fun versionKopf(): String {
         val d = daten
         return "EpiEye – " + T("Handy-App {0} ({1})", Sicherheitshinweis.version(this), Sicherheitshinweis.geraet()) + "\n" +

@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Notruf über das Handy -->
+    <!-- Update-Prüfung bei GitHub und Installation neuer Versionen (ohne Google Play) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -69,6 +72,11 @@
         </activity-alias>
 
         <!-- Knöpfe „Genommen“ / „Später“ in der Medikamenten-Erinnerung am Handy -->
+        <!-- Rückmeldung der Update-Installation -->
+        <receiver
+            android:name=".UpdateEmpfaenger"
+            android:exported="false" />
+
         <receiver
             android:name=".MedAktionEmpfaenger"
             android:exported="false" />
