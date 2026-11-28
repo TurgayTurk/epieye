@@ -547,6 +547,8 @@ Monitoring has to work with the screen off and the app closed:
 Every event is written to a permanent log **with the exact time** (date and seconds):
 monitoring on/off, suspicion, alarm, location, every SMS (*sent ✓* / *delivered ✓* / *failed*), every call (*dialling*, *answered*, *not reached*, *hung up*), all-clear, phone/watch hand-over and system events.
 
+**Crashes and unexpected stops** are logged too, on the watch and on the phone, without a PC or `adb logcat`. A crash catcher starts first, when the app process starts, even before the first PIN entry. It saves the full error: the cause chain and the EpiEye code lines involved. At the next start the report appears in the history as *“⚠ Absturz …”* (crash). The app also asks Android whether it was stopped in some other way since the last start. That covers freezes (ANR, with the lines where the app hung), crashes in system code, and being stopped by the system for low memory or high battery use while monitoring or an emergency call was running. Those appear as *“⚠ App wurde beendet: …”* (app was stopped). Normal stops are not listed: closing the app, updates and restarts. Please include these lines when you report a bug. Sharing the history from the phone includes them automatically.
+
 ### Grouping
 
 All entries that belong to one incident — **suspicion → alarm → SMS → calls → all-clear** — share a group ID (the start time of the suspicion). The history shows them as **one expandable card**:
@@ -560,7 +562,7 @@ All entries that belong to one incident — **suspicion → alarm → SMS → ca
 
 `Alle` (All) · `Alarme` (Alarms) · `Anrufe` (Calls) · `SMS` · `Medikamente` (Medication) · `System`
 
-The history is chronological, newest at the bottom, and the watch scrolls to the latest entry automatically. The watch keeps up to 800 entries; the newest 200 are synchronised to the phone.
+The history is grouped **by day**, newest day and newest entry **at the top** (*Heute*, *Gestern*, then the date). Each day header shows the number of entries, alarms, suspicions and ⚠ warnings; tap it to expand or collapse. Only the newest day is open at first. Inside an alarm card the sequence stays in chronological order. Multi-line entries such as a crash report show only their first line; tap *▸ Details* for the rest. The phone's own log (*Handy-Protokoll*) is grouped the same way. Shared or copied text stays chronological. The watch keeps up to 800 entries; the newest 200 are synchronised to the phone.
 
 ---
 

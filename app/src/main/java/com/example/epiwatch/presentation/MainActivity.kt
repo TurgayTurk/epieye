@@ -141,6 +141,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var protokollLeerenFragen by mutableStateOf(false)
     private var protokollFilter by mutableStateOf(VerlaufFilter.ALLE)
     private val geoeffneteGruppen = mutableStateListOf<Long>()
+    /** Verlauf: Tage, deren Auf-/Zu-Zustand vom Standard abweicht (Standard: nur der neueste Tag offen). */
+    private val umgeschalteteTage = mutableStateListOf<String>()
+    /** Verlauf: Einträge mit aufgeklappten Details (Absturz-Bericht). */
+    private val geoeffneteDetails = mutableStateListOf<Long>()
 
     // Kontaktauswahl aus dem Telefonbuch
     private var kontaktZiel by mutableIntStateOf(0)        // welcher Notfallkontakt; -1 = neuen hinzufügen
@@ -1948,7 +1952,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     /**
-     * Verlauf: chronologisch (älteste oben, neueste unten – startet unten).
+     * Verlauf: nach Tagen gruppiert, neuester Tag und neuestes Ereignis oben. Nur der neueste Tag ist offen.
      * Verdacht/Alarm als Karte – antippen klappt Messwerte und alle Ereignisse auf.
      */
     @Composable
@@ -1956,10 +1960,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val zeilen = verlaufAufbauen(Protokoll.eintraege.toList(), protokollFilter)
         val liste = rememberLazyListState()
 
-        // Beim Öffnen und bei neuen Einträgen ans Ende (zum neuesten Ereignis) springen
-        LaunchedEffect(zeilen.size, protokollFilter) {
-            if (zeilen.isNotEmpty()) liste.scrollToItem(zeilen.size + 1)
-        }
+        val tage = nachTagen(zeilen)
+        // Neueste Einträge stehen oben – beim Filterwechsel wieder nach oben
+        LaunchedEffect(protokollFilter) { liste.scrollToItem(0) }
 
         LazyColumn(
             state = liste,
@@ -1985,10 +1988,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (zeilen.isEmpty()) {
                 item { BasicText(T("Keine Einträge"), style = grau) }
             }
-            items(zeilen) { z ->
-                when (z) {
-                    is VerlaufZeile.Einzel -> EinzelEintrag(z.eintrag)
-                    is VerlaufZeile.Gruppe -> GruppenKarte(z)
+            for (tag in tage) {
+                val offen = (tag.schluessel == tage.first().schluessel) != (tag.schluessel in umgeschalteteTage)
+                item(key = "tag_" + tag.schluessel) {
+                    TagKopf(tag, offen) {
+                        if (tag.schluessel in umgeschalteteTage) umgeschalteteTage.remove(tag.schluessel)
+                        else umgeschalteteTage.add(tag.schluessel)
+                    }
+                }
+                if (offen) items(tag.zeilen) { z ->
+                    when (z) {
+                        is VerlaufZeile.Einzel -> EinzelEintrag(z.eintrag)
+                        is VerlaufZeile.Gruppe -> GruppenKarte(z)
+                    }
                 }
             }
             item {
@@ -2017,15 +2029,46 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    /** Kopf eines Tages im Verlauf – antippen klappt auf/zu. */
     @Composable
-    private fun EinzelEintrag(e: Protokoll.Eintrag) {
+    private fun TagKopf(tag: VerlaufTag, offen: Boolean, umschalten: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF161616))
+                .clickable { umschalten() }
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    tag.titel, modifier = Modifier.weight(1f),
+                    style = weiss.copy(fontSize = 13.sp, color = if (tag.hatAlarm) ROT else Color.White, textAlign = TextAlign.Start)
+                )
+                BasicText(if (offen) "▾" else "▸", style = grau.copy(fontSize = 13.sp))
+            }
+            BasicText(tag.zusammenfassung, style = grau.copy(fontSize = 10.sp, textAlign = TextAlign.Start))
+        }
+    }
+
+    @Composable
+    private fun EinzelEintrag(e: Protokoll.Eintrag) {
+        val (kopf, details) = kopfUndDetails(e.text)
+        val offen = details.isNotEmpty() && e.zeit in geoeffneteDetails
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (details.isEmpty()) Modifier else Modifier.clickable {
+                    if (e.zeit in geoeffneteDetails) geoeffneteDetails.remove(e.zeit) else geoeffneteDetails.add(e.zeit)
+                })
                 .padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
-            BasicText(e.uhrzeit, style = grau.copy(fontSize = 9.sp, textAlign = TextAlign.Start))
-            BasicText(e.text, style = weiss.copy(fontSize = 11.sp, color = artFarbe(e), textAlign = TextAlign.Start))
+            BasicText(
+                e.uhrzeit.substringAfter(" ") + if (details.isEmpty()) "" else if (offen) "  ▾" else "  ▸ " + T("Details"),
+                style = grau.copy(fontSize = 9.sp, textAlign = TextAlign.Start)
+            )
+            BasicText(kopf, style = weiss.copy(fontSize = 11.sp, color = artFarbe(e), textAlign = TextAlign.Start))
+            if (offen) BasicText(details, style = grau.copy(fontSize = 8.sp, textAlign = TextAlign.Start))
         }
     }
 

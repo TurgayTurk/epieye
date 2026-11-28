@@ -268,6 +268,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         I18n.laden(this)      // zuletzt von der Uhr übernommene Sprache
         NotrufAblauf.protokollVorbereiten(this)
+        Absturz.einrichten(this)   // Absturz vom letzten Mal / unerwartete Beendigung → Handy-Verlauf
         pruefen()
         if (!rechteOk) rechteAnfrage.launch(rechte)
 
@@ -1527,7 +1528,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Verlauf der Uhr: chronologisch von oben nach unten (neueste unten), Verdacht/Alarm als Karte.
+     * Verlauf der Uhr: nach Tagen gruppiert, neueste oben (nur der neueste Tag offen), Verdacht/Alarm als Karte.
      * Antippen klappt Messwerte (mit Diagramm) und den Ablauf auf.
      */
     @Composable
@@ -1536,12 +1537,13 @@ class MainActivity : ComponentActivity() {
         var loeschenFragen by remember { mutableStateOf(false) }
         val offen = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
         val zeilen = verlaufAufbauen(protokoll, filter)
+        val tage = nachTagen(zeilen)
+        val umgeschaltet = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+        val details = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
         val liste = androidx.compose.foundation.lazy.rememberLazyListState()
 
-        // Zum neuesten Ereignis (unten) springen
-        androidx.compose.runtime.LaunchedEffect(zeilen.size, filter) {
-            if (zeilen.isNotEmpty()) liste.scrollToItem(zeilen.size)
-        }
+        // Neueste stehen oben – beim Filterwechsel nach oben
+        androidx.compose.runtime.LaunchedEffect(filter) { liste.scrollToItem(0) }
 
         Column(modifier.fillMaxSize()) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -1570,22 +1572,27 @@ class MainActivity : ComponentActivity() {
             ) {
                 item {
                     Text(
-                        if (uhrVerbunden) T("Älteste oben, neueste unten.")
-                        else T("Älteste oben, neueste unten. Löschen geht nur, wenn die Uhr verbunden ist."),
+                        if (uhrVerbunden) T("Neueste oben, nach Tagen – antippen klappt auf.")
+                        else T("Neueste oben, nach Tagen – antippen klappt auf. Löschen geht nur, wenn die Uhr verbunden ist."),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
                 if (zeilen.isEmpty()) item { Text(T("Keine Einträge")) }
-                items(zeilen) { z ->
-                    when (z) {
-                        is VerlaufZeile.Einzel -> {
-                            Column(Modifier.padding(horizontal = 4.dp)) {
-                                Text(datumZeit(z.eintrag.zeit), style = MaterialTheme.typography.labelSmall)
-                                Text(z.eintrag.text, color = eintragFarbe(z.eintrag))
-                            }
+                for (tag in tage) {
+                    val tagOffen = (tag.schluessel == tage.first().schluessel) != (tag.schluessel in umgeschaltet)
+                    item(key = "tag_" + tag.schluessel) {
+                        TagKopf(tag.titel, tag.zusammenfassung, tag.hatAlarm, tagOffen) {
+                            if (tag.schluessel in umgeschaltet) umgeschaltet.remove(tag.schluessel) else umgeschaltet.add(tag.schluessel)
                         }
-                        is VerlaufZeile.Gruppe -> GruppenKarte(z, z.id in offen) {
-                            if (z.id in offen) offen.remove(z.id) else offen.add(z.id)
+                    }
+                    if (tagOffen) items(tag.zeilen) { z ->
+                        when (z) {
+                            is VerlaufZeile.Einzel -> EintragMitDetails(
+                                nurZeit(z.eintrag.zeit), z.eintrag.text, eintragFarbe(z.eintrag), z.eintrag.zeit in details
+                            ) { if (z.eintrag.zeit in details) details.remove(z.eintrag.zeit) else details.add(z.eintrag.zeit) }
+                            is VerlaufZeile.Gruppe -> GruppenKarte(z, z.id in offen) {
+                                if (z.id in offen) offen.remove(z.id) else offen.add(z.id)
+                            }
                         }
                     }
                 }
@@ -1674,15 +1681,18 @@ class MainActivity : ComponentActivity() {
         var loeschenFragen by remember { mutableStateOf(false) }
         val liste = androidx.compose.foundation.lazy.rememberLazyListState()
         val zeilen = NotrufAblauf.protokoll.toList()
-        androidx.compose.runtime.LaunchedEffect(zeilen.size) {
-            if (zeilen.isNotEmpty()) liste.scrollToItem(zeilen.size - 1)
-        }
+        // Zeilen „dd.MM.yyyy HH:mm:ss  Text“ → Tage (neueste oben), im Tag neueste zuerst
+        val tage = zeilen.groupBy { z -> z.take(10).let { if (it.length == 10) it.substring(6) + "-" + it.substring(3, 5) + "-" + it.substring(0, 2) else it } }
+            .map { (k, l) -> k to l.asReversed().toList() }
+            .sortedByDescending { it.first }
+        val umgeschaltet = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+        val details = remember { androidx.compose.runtime.mutableStateListOf<String>() }
 
         Column(modifier.fillMaxSize()) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(T("Handy-Protokoll"), style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    T("Was die Handy-App selbst gemacht hat (SMS, Anrufe). Älteste oben, neueste unten."),
+                    T("Was die Handy-App selbst gemacht hat (SMS, Anrufe, Abstürze). Neueste oben, nach Tagen."),
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(6.dp))
@@ -1701,13 +1711,28 @@ class MainActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (zeilen.isEmpty()) item { Text(T("Noch keine Einträge")) }
-                items(zeilen) { zeile ->
-                    val farbe = when {
-                        zeile.contains("✓") -> GRUEN
-                        zeile.contains(T("fehlgeschlagen")) || zeile.contains(T("verpasst")) || zeile.contains("⚠") -> ORANGE
-                        else -> Color.Unspecified
+                for ((schluessel, liste2) in tage) {
+                    val tagOffen = (schluessel == tage.first().first) != (schluessel in umgeschaltet)
+                    item(key = "htag_$schluessel") {
+                        val warn = liste2.count { it.length > 21 && it.substring(21).startsWith("⚠") }
+                        TagKopf(tagTitel(schluessel),
+                            (if (liste2.size == 1) T("1 Eintrag") else T("{0} Einträge", liste2.size)) + if (warn > 0) " · ⚠ $warn" else "",
+                            false, tagOffen) {
+                            if (schluessel in umgeschaltet) umgeschaltet.remove(schluessel) else umgeschaltet.add(schluessel)
+                        }
                     }
-                    Text(zeile, color = farbe, style = MaterialTheme.typography.bodySmall)
+                    if (tagOffen) items(liste2) { zeile ->
+                        val farbe = when {
+                            zeile.contains("✓") -> GRUEN
+                            zeile.contains(T("fehlgeschlagen")) || zeile.contains(T("verpasst")) || zeile.contains("⚠") -> ORANGE
+                            else -> Color.Unspecified
+                        }
+                        val zeit = if (zeile.length > 19) zeile.substring(11, 19) else ""
+                        val text = if (zeile.length > 21) zeile.substring(21) else zeile
+                        EintragMitDetails(zeit, text, farbe, zeile in details) {
+                            if (zeile in details) details.remove(zeile) else details.add(zeile)
+                        }
+                    }
                 }
             }
         }
@@ -1729,6 +1754,45 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun datumZeit(t: Long) = SimpleDateFormat("dd.MM.yyyy  HH:mm:ss", Locale.GERMANY).format(Date(t))
+
+    /** Kopf eines Tages im Verlauf – antippen klappt auf/zu. */
+    @Composable
+    private fun TagKopf(titel: String, info: String, alarm: Boolean, offen: Boolean, umschalten: () -> Unit) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxWidth().clickable { umschalten() },
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.medium
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(titel, fontWeight = FontWeight.Bold, color = if (alarm) ROT else Color.Unspecified)
+                    Text(info, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(if (offen) "▾" else "▸")
+            }
+        }
+    }
+
+    /** Ein Eintrag; mehrzeilige Texte (Absturz-Bericht) zeigen erst die erste Zeile, antippen zeigt den Rest. */
+    @Composable
+    private fun EintragMitDetails(zeit: String, text: String, farbe: Color, offen: Boolean, umschalten: () -> Unit) {
+        val (kopf, rest) = kopfUndDetails(text)
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (rest.isEmpty()) Modifier else Modifier.clickable { umschalten() })
+                .padding(horizontal = 4.dp)
+        ) {
+            Text(zeit + if (rest.isEmpty()) "" else if (offen) "  ▾" else "  ▸ " + T("Details"),
+                style = MaterialTheme.typography.labelSmall)
+            Text(kopf, color = farbe, style = MaterialTheme.typography.bodyMedium)
+            if (offen) {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(rest, style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                }
+            }
+        }
+    }
     private fun nurZeit(t: Long) = SimpleDateFormat("HH:mm:ss", Locale.GERMANY).format(Date(t))
 
     @Composable

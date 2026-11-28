@@ -443,3 +443,50 @@ fun verlaufAlsText(zeilen: List<VerlaufZeile>, filter: VerlaufFilter): String {
     }
     return sb.toString()
 }
+
+// ---------- Verlauf nach Tagen (neueste zuerst, aufklappbar) ----------
+
+/** Ein Tag im Verlauf; [zeilen] neueste zuerst. [schluessel] = „yyyy-MM-dd“. */
+data class VerlaufTag(val schluessel: String, val zeilen: List<VerlaufZeile>) {
+    val titel: String get() = tagTitel(schluessel)
+    val hatAlarm: Boolean get() = zeilen.any { it is VerlaufZeile.Gruppe && it.istAlarm }
+    val zusammenfassung: String
+        get() {
+            val teile = mutableListOf(if (zeilen.size == 1) T("1 Eintrag") else T("{0} Einträge", zeilen.size))
+            val alarme = zeilen.count { it is VerlaufZeile.Gruppe && it.istAlarm }
+            val verdacht = zeilen.count { it is VerlaufZeile.Gruppe && !it.istAlarm }
+            val warnungen = zeilen.count { it is VerlaufZeile.Einzel && it.eintrag.text.startsWith("⚠") }
+            if (alarme > 0) teile.add(T("{0} × Alarm", alarme))
+            if (verdacht > 0) teile.add(T("{0} × Verdacht", verdacht))
+            if (warnungen > 0) teile.add("⚠ $warnungen")
+            return teile.joinToString(" · ")
+        }
+}
+
+fun zeileZeit(z: VerlaufZeile): Long = when (z) {
+    is VerlaufZeile.Einzel -> z.eintrag.zeit
+    is VerlaufZeile.Gruppe -> z.start.zeit
+}
+
+fun tagSchluessel(ms: Long): String =
+    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date(ms))
+
+/** „Heute“, „Gestern“ oder „25.11.2026“. */
+fun tagTitel(schluessel: String): String {
+    val jetzt = System.currentTimeMillis()
+    return when (schluessel) {
+        tagSchluessel(jetzt) -> T("Heute")
+        tagSchluessel(jetzt - 86_400_000L) -> T("Gestern")
+        else -> if (schluessel.length == 10)
+            schluessel.substring(8, 10) + "." + schluessel.substring(5, 7) + "." + schluessel.substring(0, 4) else schluessel
+    }
+}
+
+/** Zeilen (älteste zuerst, wie aus [verlaufAufbauen]) → Tage, neuester Tag zuerst, im Tag neueste Zeile zuerst. */
+fun nachTagen(zeilen: List<VerlaufZeile>): List<VerlaufTag> =
+    zeilen.groupBy { tagSchluessel(zeileZeit(it)) }
+        .map { (k, l) -> VerlaufTag(k, l.asReversed().toList()) }
+        .sortedByDescending { it.schluessel }
+
+/** Erste Zeile und Rest (z. B. Absturz-Bericht), der erst nach Antippen erscheint. */
+fun kopfUndDetails(text: String): Pair<String, String> = text.substringBefore('\n') to text.substringAfter('\n', "")
