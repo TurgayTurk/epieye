@@ -22,6 +22,11 @@ object Pfade {
     const val SYNC = "/epiwatch/sync"                                     // Handy → Uhr: bitte alles schicken
     const val PROTOKOLL_LEEREN = "/epiwatch/protokoll_leeren"             // Handy → Uhr: Verlauf löschen
 
+    // Messdaten exportieren (ZIP über einen Wearable-Kanal)
+    const val EXPORT = "/epiwatch/export"                   // Handy → Uhr: bitte Messdaten schicken
+    const val EXPORT_DATEI = "/epiwatch/export_datei"       // Uhr → Handy: Kanal mit der ZIP-Datei
+    const val EXPORT_FEHLER = "/epiwatch/export_fehler"     // Uhr → Handy: Fehlertext
+
     // Medikamenten-Erinnerung auch am Handy
     const val MED_ERINNERUNG = "/epiwatch/med_erinnerung"   // Uhr → Handy: Erinnerung zeigen (JSON)
     const val MED_ERLEDIGT = "/epiwatch/med_erledigt"       // Uhr → Handy: Erinnerung entfernen ("id|geplant")

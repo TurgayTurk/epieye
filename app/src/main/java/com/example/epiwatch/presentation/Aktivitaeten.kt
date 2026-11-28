@@ -27,12 +27,14 @@ data class Merkmale(
     val lageStreu: Float,   // wie sehr sich die Lage der Uhr ändert
     val lageZ: Float,       // Neigung der Uhr (Schwerkraft entlang der Uhr-Achse z, −100…100)
     val pulsPlus: Float = Float.NaN,  // Ø Puls über dem Ruhepuls (bpm), unbekannt ohne Puls/Ruhepuls
+    /** Σ stärkster Wert je Sekunde / Σ Ø je Sekunde: harte Einzelstöße mit Pausen (Anfall, Klatschen) → hoch (v88). */
+    val spitz: Float = Float.NaN,
 ) {
     fun alsJson(): JSONArray = JSONArray().apply {
         for (w in werte()) put(if (w.isNaN()) JSONObject.NULL else ((w * 100f).roundToInt() / 100.0))
     }
 
-    fun werte() = floatArrayOf(mittel, max, hz, hzStreu, schritte, lageStreu, lageZ, pulsPlus)
+    fun werte() = floatArrayOf(mittel, max, hz, hzStreu, schritte, lageStreu, lageZ, pulsPlus, spitz)
 
     /** Abstand zu einem anderen Abschnitt (je Merkmal auf eine typische Größe bezogen, unbekannte ausgelassen). */
     fun abstand(o: Merkmale): Float {
@@ -51,10 +53,10 @@ data class Merkmale(
 
     companion object {
         /** Typische Größe je Merkmal – so zählt jedes Merkmal etwa gleich viel. */
-        private val MASSSTAB = floatArrayOf(5f, 10f, 1.5f, 1f, 1f, 20f, 40f, 20f)
+        private val MASSSTAB = floatArrayOf(5f, 10f, 1.5f, 1f, 1f, 20f, 40f, 20f, 0.7f)
 
         fun ausJson(a: JSONArray) = Merkmale(
-            f(a, 0), f(a, 1), f(a, 2), f(a, 3), f(a, 4), f(a, 5), f(a, 6), f(a, 7)
+            f(a, 0), f(a, 1), f(a, 2), f(a, 3), f(a, 4), f(a, 5), f(a, 6), f(a, 7), f(a, 8)
         )
         private fun f(a: JSONArray, i: Int): Float = if (i >= a.length() || a.isNull(i)) Float.NaN else a.optDouble(i).toFloat()
 
@@ -78,6 +80,7 @@ data class Merkmale(
                     val ruhe = Waechter.ruhePuls
                     if (p.isEmpty() || ruhe <= 0) Float.NaN else (p.average() - ruhe).toFloat()
                 },
+                spitz = sek.sumOf { it.max.toDouble() }.toFloat() / sek.sumOf { it.mittel.toDouble() }.toFloat().coerceAtLeast(0.1f),
             )
         }
 
@@ -192,10 +195,58 @@ object Aktivitaeten {
             val pr = JSONArray(p.getString("profile", "[]"))
             profile.clear()
             for (i in 0 until pr.length()) profile.add(Profil.ausJson(pr.getJSONObject(i)))
+            // Einmalig: vorinstallierte Standard-Beispiele (Quelle „S“) – löschbar wie jedes andere Beispiel
+            if (!p.getBoolean("standard_beispiele_v1", false)) {
+                STANDARD_BEISPIELE.forEachIndexed { i, (name, art, w) ->
+                    beispiele.add(Beispiel(STANDARD_ID + i, name, art, STANDARD_ZEIT, 'S',
+                        Merkmale(w[0], w[1], w[2], w[3], w[4], w[5], w[6], Float.NaN, w[7]), "L"))
+                }
+                p.edit().putBoolean("standard_beispiele_v1", true).apply()
+                speichern(c)
+            }
         } catch (ex: Exception) {
             Log.e("EpiEye", "Aktivitäten nicht lesbar", ex)
         }
     }
+
+    private const val STANDARD_ID = 1_000_000L
+    private const val STANDARD_ZEIT = 1_795_859_000_000L      // 28.11.2026
+    private val NA = Float.NaN
+
+    /**
+     * Vorinstallierte Beispiele aus Messungen des Autors (Galaxy Watch Ultra 2, linker Arm, 28.11.2026, je 10 s):
+     * nachgestellte Anfälle (liegend, 3 davon nach einem Sturz aufs Bett) und Alltag. Werte wie [Merkmale]:
+     * Ø, max, Hz, Hz-Streuung, Schritte/s, Lage-Streuung, Lage z, Spitzigkeit. Sport, Putzen usw. lernt jede Uhr selbst.
+     */
+    private val STANDARD_BEISPIELE: List<Triple<String, AktArt, FloatArray>> = listOf(
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.25f, 47.3f, 1.75f, 0.92f, 0f, 54.43f, 57.89f, 4.42f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(6.08f, 50.3f, 1.98f, 0.51f, 0f, 26.2f, 49.71f, 4.11f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.56f, 34.68f, 2.14f, 0.41f, 0f, 15.88f, 38.83f, 3.69f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(5.6f, 63.69f, 1.9f, 0.54f, 0f, 58.64f, -7.91f, 3.73f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.52f, 63.34f, 1.28f, 0.46f, 0f, 60.65f, -25.4f, 4.06f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.84f, 39.48f, 1.75f, 0.62f, 0f, 34.48f, -41.97f, 2.88f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.47f, 73.83f, 1.2f, 0.37f, 0f, 65.56f, -9.69f, 5.46f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(3.33f, 33.45f, 1.41f, 0.31f, 0f, 69.97f, -27.2f, 4.14f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(5.26f, 57.42f, 1.64f, 0.26f, 0f, 69.49f, -24.76f, 3.59f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.47f, 13.23f, 1.04f, 0.25f, 0.5f, 6.55f, 27.86f, 1.91f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.77f, 14.19f, 1.11f, 0.14f, 0.4f, 6.81f, 28.88f, 2.04f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.67f, 14.62f, 1.05f, 0.39f, 0.5f, 6.68f, 26.25f, 1.99f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(18.28f, 78.07f, 1.88f, 0.54f, 1.9f, 36.89f, 8.25f, 2.79f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(22.54f, 84f, 1.63f, 0.36f, 2.6f, 21.53f, -8.61f, 2.84f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(18.9f, 65.77f, 2.17f, 0.32f, 1.7f, 29.9f, -12.58f, 2.8f)),
+        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(13.95f, 93.88f, 1.95f, 0.44f, 0.1f, 87.35f, 47.86f, 2.85f)),
+        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(12.77f, 82.74f, 1.52f, 0.35f, 0f, 93.1f, 20.24f, 3.01f)),
+        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(14.02f, 61.29f, 2.03f, 0.33f, 0f, 80.48f, 57.48f, 2.7f)),
+        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(8.01f, 54.9f, 2.33f, 0.66f, 0.3f, 22.66f, 85.11f, 4.55f)),
+        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(11.8f, 65.92f, 3.94f, 0.28f, 2.2f, 39.78f, 77.18f, 4.1f)),
+        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(11.92f, 59.02f, 4.14f, 0.35f, 0.1f, 20.35f, 81.03f, 3.84f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(16.51f, 66.43f, 4.11f, 0.33f, NA, 38.6f, 51.43f, 2.63f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(11.49f, 36.7f, 3.86f, 0.2f, NA, 57.4f, 67.79f, 2.53f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(11.49f, 43.36f, 3.46f, 0.75f, NA, 40.74f, 52.84f, 2.74f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(6.56f, 22.49f, 4.65f, 0.51f, 0f, 17.49f, 75.15f, 2.42f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(7.41f, 20.27f, 5.41f, 0.51f, 0f, 12.22f, 78.18f, 2.1f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(6.84f, 19.48f, 4.45f, 0.65f, 0f, 26.47f, 73.17f, 2.17f)),
+    )
 
     private fun speichern(c: Context) {
         val p = prefs(c)
@@ -221,7 +272,35 @@ object Aktivitaeten {
             beispiele.removeAt(weg)
         }
         speichern(c)
+        beispiele.lastOrNull { it.id == id }?.let { anfallAehnlichkeitMelden(c, listOf(it)) }
         return id
+    }
+
+    /** Abstand eines Alltags-Beispiels zum nächsten Anfall-/Sturz-Beispiel (99 = keins vorhanden). */
+    fun anfallAbstand(b: Beispiel): Float =
+        beispiele.filter { it.art != AktArt.ALLTAG }.minOfOrNull { it.m.abstand(b.m) } ?: 99f
+
+    /**
+     * Sicherheit: Ein Fehlalarm, der einem Anfall sehr ähnelt, wird NIE herausgefiltert (siehe [bewerten]) – aber wir
+     * halten fest, welcher es war, damit man es sieht (Verlauf, Handy „Lernen“).
+     * - neues Alltags-Beispiel nah an einem Anfall → „⚠ Fehlalarm … ähnelt einem Anfall (… %)“
+     * - neue Anfall-Beispiele → welche gespeicherten Fehlalarme ihnen jetzt ähneln
+     */
+    private fun anfallAehnlichkeitMelden(c: Context, neu: List<Beispiel>) {
+        val anfaelle = beispiele.filter { it.art != AktArt.ALLTAG }
+        if (anfaelle.isEmpty()) return
+        for (b in neu.filter { it.art == AktArt.ALLTAG && it.name != UNBENANNT }) {
+            val a = anfallAbstand(b)
+            if (a < AEHNLICH) Protokoll.schreiben(c, T("⚠ Fehlalarm „{0}“ ähnelt einem Anfall ({1} %) – so eine Bewegung löst weiter Alarm aus", T(b.name), aehnlichkeit(a)), Art.SYSTEM)
+        }
+        val neueAnfaelle = neu.filter { it.art != AktArt.ALLTAG }
+        if (neueAnfaelle.isEmpty()) return
+        val nah = beispiele.filter { it.art == AktArt.ALLTAG && it.name != UNBENANNT }
+            .filter { b -> neueAnfaelle.any { it.m.abstand(b.m) < AEHNLICH } }
+        if (nah.isNotEmpty()) {
+            val liste = nah.groupingBy { it.name }.eachCount().entries.joinToString(", ") { "${T(it.key)} (${it.value})" }
+            Protokoll.schreiben(c, T("⚠ Das neue Anfall-Beispiel ähnelt gespeicherten Fehlalarmen: {0} – solche Bewegungen lösen weiter Alarm aus", liste), Art.SYSTEM)
+        }
     }
 
     /** Kalibrier-Beispiele einer Aktivität ersetzen (neu kalibriert → alte Kalibrierung zählt nicht mehr). */
@@ -230,8 +309,10 @@ object Aktivitaeten {
         beispiele.removeAll { it.quelle == 'K' && it.name == name }
         val jetzt = System.currentTimeMillis()
         val arm = Einstellungen.holen(c).uhrArm
-        liste.forEachIndexed { i, m -> beispiele.add(Beispiel(jetzt * 1000 + i, name, art, jetzt, 'K', m, arm)) }
+        val neu = liste.mapIndexed { i, m -> Beispiel(jetzt * 1000 + i, name, art, jetzt, 'K', m, arm) }
+        beispiele.addAll(neu)
         speichern(c)
+        anfallAehnlichkeitMelden(c, neu)
     }
 
     fun eigeneHinzufuegen(c: Context, name: String) {
@@ -351,7 +432,12 @@ object Aktivitaeten {
     // ---------- Abgleich mit dem Handy ----------
 
     fun alsJson(): String = JSONObject()
-        .put("beispiele", JSONArray().apply { for (b in beispiele) put(b.alsJson()) })
+        .put("beispiele", JSONArray().apply {
+            val mitAnfall = beispiele.any { it.art != AktArt.ALLTAG }
+            for (b in beispiele) put(b.alsJson().apply {
+                if (mitAnfall && b.art == AktArt.ALLTAG) anfallAbstand(b).let { a -> put("anfall", aehnlichkeit(a)).put("anfallNah", a < AEHNLICH) }
+            })
+        })
         .put("eigene", JSONArray().apply { for (n in eigene) put(n) })
         .put("profile", JSONArray().apply { for (pr in profile) put(pr.alsJson()) })
         .put("standard", JSONArray().apply { for (n in STANDARD) put(n) })

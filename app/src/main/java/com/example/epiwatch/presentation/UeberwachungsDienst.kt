@@ -770,6 +770,13 @@ class UeberwachungsDienst : Service(), SensorEventListener {
 
         // Jeder Erkenner prüft mit seinen Werten. Schritt-Filter je Erkenner: Uhr zählt Schritte und der Rhythmus ist
         // langsam (Gehen) → für diesen Erkenner kein Verdacht. Schnelles Zucken (über SCHRITT_HZ_MAX) zählt nie als Gehen.
+        // Zuck-Regel (v88, nur „Allgemein“): schwächer als die Grenze, aber harte Einzelstöße mit Pausen und langsamer
+        // Rhythmus – so sehen echte Anfälle aus. Alltag (Gehen, Tanzen, Zähneputzen) ist gleichmäßiger (Spitzigkeit < 3).
+        val letzte5 = letzteSekunden.toList().takeLast(5)
+        val spitz = if (letzte5.isEmpty()) 0f
+            else letzte5.sumOf { it.max.toDouble() }.toFloat() / letzte5.sumOf { it.mittel.toDouble() }.toFloat().coerceAtLeast(0.1f)
+        val zuckRegel = einstellungen.zuckenAn && mittel >= einstellungen.zuckStaerke * prozent / 100f &&
+            hz in einstellungen.zuckHzMin..einstellungen.zuckHzMax && spitz >= einstellungen.zuckSpitz
         Waechter.schritte = schritteVor(jetztNs)
         val gehen = Waechter.schritte >= SCHRITTE_MIN && hz <= SCHRITT_HZ_MAX
         val nacht = einstellungen.istNacht()
@@ -779,6 +786,7 @@ class UeberwachungsDienst : Service(), SensorEventListener {
         for (id in aktiv) {
             val w = einstellungen.erkenner(id)
             var v = mittel >= w.staerke * prozent / 100f && hz in w.hzMin..w.hzMax
+            if (!v && id == Anfallsarten.ALLGEMEIN && zuckRegel) v = true
             if (v && w.schritte && gehen && (w.schritteNachts || !nacht)) { v = false; schrittGefiltert = true }
             erkennerSekunden[id] = if (v) (erkennerSekunden[id] ?: 0) + 1 else 0
         }
@@ -818,6 +826,7 @@ class UeberwachungsDienst : Service(), SensorEventListener {
             beginnPloetzlich = if (davor.size >= 5) davor.average() < grenzeAllg * PLOETZLICH_ANTEIL else null
             Protokoll.schreiben(
                 this, T("Verdacht: Stärke {0} · {1} Hz", "%.1f".format(mittel), "%.1f".format(hz)) +
+                    (if (zuckRegel) " · " + T("harte Stöße (Spitzigkeit {0})", "%.1f".format(spitz)) else "") +
                     (if (aktiv.size > 1) " · " + welche.joinToString(", ") { erkennerName(it) } else "") +
                     when (beginnPloetzlich) { true -> " · " + T("plötzlicher Beginn"); false -> " · " + T("langsamer Aufbau"); null -> "" } +
                     (if (bildschirmAn()) "" else " " + T("(Bildschirm war aus)")) + verspaetungText(),

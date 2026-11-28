@@ -62,6 +62,12 @@ object Sicherheitshinweis {
         "${i.versionName} (${i.longVersionCode})"
     } catch (_: Exception) { "?" }
 
+    /** Version + wann diese Version installiert wurde – zeigt sofort, ob ein neuer Build drauf ist. */
+    fun versionLang(c: Context): String = try {
+        val i = c.packageManager.getPackageInfo(c.packageName, 0)
+        version(c) + " · " + java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY).format(java.util.Date(i.lastUpdateTime))
+    } catch (_: Exception) { version(c) }
+
     /** Gerät und Android-Version, z. B. „SM-L715F · Android 16“. */
     fun geraet(): String = "${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}"
 }

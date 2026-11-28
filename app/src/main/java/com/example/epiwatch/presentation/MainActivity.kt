@@ -85,7 +85,7 @@ data class Messung(val zeitNs: Long, val x: Float, val y: Float, val z: Float, v
 enum class Phase {
     MENUE,
     EINSTELLUNGEN, EINST_KONTAKTE, EINST_KONTAKT, EINST_ALARM, EINST_ERKENNUNG, KONTAKT_WAEHLEN,
-    EINST_STURZ, EINST_KALIB, EINST_AKKU, EINST_ANFALLSARTEN, EINST_ERKENNER, EINST_PULS, KALIB,
+    EINST_STURZ, EINST_KALIB, EINST_AKKU, EINST_ANFALLSARTEN, EINST_ERKENNER, EINST_PULS, KALIB, ALLTAG_WAHL,
     MEDIKAMENTE, MED_BEARBEITEN, MED_ERINNERUNG,
     UEBERWACHUNG, PROTOKOLL, UEBER
 }
@@ -436,6 +436,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             Phase.EINST_ANFALLSARTEN -> { einstellungen.anfallsartGefragt = true; anfallsartenZurueck }
             Phase.EINST_ERKENNER, Phase.EINST_PULS -> unterZurueck
             Phase.UEBER -> Phase.EINSTELLUNGEN
+            Phase.MEDIKAMENTE -> Phase.EINSTELLUNGEN
+            Phase.ALLTAG_WAHL -> Phase.EINST_KALIB
             Phase.KALIB -> { Kalibrator.schliessen(); kalibZurueck }
             Phase.MED_BEARBEITEN -> { medBearbeitung = null; Phase.MEDIKAMENTE }
             Phase.UEBERWACHUNG -> Phase.MENUE      // Überwachung läuft im Hintergrund weiter
@@ -536,6 +538,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 Phase.EINST_ERKENNER -> ErkennerSeite(erkennerId)
                 Phase.EINST_PULS -> PulsSeite()
                 Phase.KALIB -> Kalibrierung()
+                Phase.ALLTAG_WAHL -> AlltagWahlSeite()
                 Phase.MEDIKAMENTE -> MedikamenteSeite()
                 Phase.MED_BEARBEITEN -> MedBearbeitenSeite()
                 Phase.MED_ERINNERUNG -> MedErinnerungSeite()
@@ -550,7 +553,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     @Composable
     private fun Menue() {
         BasicText("EpiEye", style = weiss.copy(fontSize = 22.sp))
-        BasicText("v" + Sicherheitshinweis.version(this@MainActivity), style = grau.copy(fontSize = 10.sp))
+        BasicText("v" + Sicherheitshinweis.versionLang(this@MainActivity), style = grau.copy(fontSize = 10.sp))
         Spacer(Modifier.height(10.dp))
         if (Waechter.laeuft && Waechter.pausiert.isNotEmpty()) {
             BasicText("⏸ " + T("Pausiert: {0}", Waechter.pausiert), style = weiss.copy(color = ORANGE, fontSize = 12.sp))
@@ -629,8 +632,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         } else {
             Knopf(T("Überwachung starten"), GRUEN) { ueberwachungStarten() }
         }
-        Spacer(Modifier.height(8.dp))
-        Knopf(T("Medikamente"), Color.DarkGray) { phase = Phase.MEDIKAMENTE }
         Spacer(Modifier.height(8.dp))
         Knopf(T("Protokoll"), Color.DarkGray) { protokollLeerenFragen = false; phase = Phase.PROTOKOLL }
         Spacer(Modifier.height(8.dp))
@@ -788,6 +789,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     )
                 }
                 KalibBildGross(schritt.bild)
+                if (k.art == KalibArt.ANFALL && istAnfallSchritt(schritt.name)) {
+                    MiniKnopf(if (schritt.bild == Bild.LIEGEN) T("Liegend · antippen: sitzend") else T("Sitzend · antippen: liegend"),
+                        Color.DarkGray) { k.haltungWechseln() }
+                }
                 BasicText(T(schritt.name), style = weiss.copy(fontSize = 20.sp))
                 Spacer(Modifier.height(4.dp))
                 BasicText(anleitungText(schritt.anleitung), style = weiss.copy(fontSize = 12.sp))
@@ -1199,6 +1204,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     /** Einstellungen der Kalibrierung (gelten für Anfall und Sturz) + Einstieg in beide Kalibrierungen. */
     @Composable
+    private fun AlltagWahlSeite() {
+        BasicText(T("Alltag aufnehmen"), style = weiss.copy(fontSize = 18.sp))
+        BasicText(T("Bewegung wählen und nachstellen – wird als „kein Anfall“ gelernt. Neue Namen am Handy anlegen."),
+            style = grau.copy(fontSize = 10.sp))
+        Spacer(Modifier.height(6.dp))
+        Aktivitaeten.laden(this)
+        for (n in Aktivitaeten.namen()) {
+            MiniKnopf(T(n), Color.DarkGray) {
+                kalibZurueck = Phase.EINST_KALIB
+                Kalibrator.aufnehmen(this@MainActivity, n, handy = false)
+                phase = Phase.KALIB
+            }
+            Spacer(Modifier.height(3.dp))
+        }
+    }
+
+    @Composable
     private fun KalibEinstellungenSeite() {
         val e = einstellungen
         BasicText(T("Kalibrierung"), style = weiss.copy(fontSize = 18.sp))
@@ -1207,10 +1229,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             minus = { e.kalibDurchlaeufe = (e.kalibDurchlaeufe - 1).coerceAtLeast(1) },
             plus = { e.kalibDurchlaeufe = (e.kalibDurchlaeufe + 1).coerceAtMost(5) })
         Zahl(T("Dauer je Durchlauf"), "${e.kalibDauerSekunden} s",
-            minus = { e.kalibDauerSekunden = (e.kalibDauerSekunden - 5).coerceAtLeast(5) },
-            plus = { e.kalibDauerSekunden = (e.kalibDauerSekunden + 5).coerceAtMost(30) })
-        Schalter(T("Kurz kalibrieren"), e.kalibKurz) { e.kalibKurz = it }
-        BasicText(T("Gehen und Zähneputzen nur, wenn die Aktivitäten-Liste dafür noch zu wenige Beispiele hat."), style = grau.copy(fontSize = 10.sp))
+            minus = { e.kalibDauerSekunden = (e.kalibDauerSekunden - if (e.kalibDauerSekunden > 30) 15 else 5).coerceAtLeast(5) },
+            plus = { e.kalibDauerSekunden = (e.kalibDauerSekunden + if (e.kalibDauerSekunden >= 30) 15 else 5).coerceAtMost(180) })
         Zahl(T("Pause dazwischen"), "${e.kalibPauseSekunden} s",
             minus = { e.kalibPauseSekunden = (e.kalibPauseSekunden - 1).coerceAtLeast(3) },
             plus = { e.kalibPauseSekunden = (e.kalibPauseSekunden + 1).coerceAtMost(30) })
@@ -1219,9 +1239,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             style = grau.copy(fontSize = 10.sp)
         )
         Spacer(Modifier.height(6.dp))
-        MenueZeile(T("Anfall kalibrieren"), anfallKurz().ifEmpty { T("Ruhig · Gehen · Zähneputzen · Anfall nachstellen") }) {
+        MenueZeile(T("Anfall kalibrieren"), anfallKurz().ifEmpty { T("Anfall nachstellen") }) {
             kalibrierungOeffnen(KalibArt.ANFALL, Phase.EINST_KALIB)
         }
+        MenueZeile(T("Alltag aufnehmen (kein Anfall)"), T("Bewegung wählen und nachstellen")) { phase = Phase.ALLTAG_WAHL }
         MenueZeile(
             T("Sturz kalibrieren"),
             if (e.sturzKalibriert) T("Alltag {0} g · Sturz {1} g", "%.1f".format(e.sturzAlltagG), "%.1f".format(e.sturzFallG))
@@ -1281,6 +1302,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         MenueZeile(T("Puls"), pulsKurz()) { unterZurueck = Phase.EINSTELLUNGEN; phase = Phase.EINST_PULS }
 
+        val med = e.medikamente.size
+        MenueZeile(T("Medikamente"),
+            if (med == 0) T("Noch keine Medikamente") else if (med == 1) T("1 Medikament") else T("{0} Medikamente", med)
+        ) { phase = Phase.MEDIKAMENTE }
+
         MenueZeile(
             T("Sturzerkennung"),
             if (!e.sturzAn) T("aus")
@@ -1338,7 +1364,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     @Composable
     private fun UeberSeite() {
         BasicText(T("Über EpiEye"), style = weiss.copy(fontSize = 18.sp))
-        BasicText(T("Version {0}", Sicherheitshinweis.version(this@MainActivity)), style = grau.copy(fontSize = 11.sp))
+        BasicText(T("Version {0}", Sicherheitshinweis.versionLang(this@MainActivity)), style = grau.copy(fontSize = 11.sp))
         Ueberschrift("⚠ " + T("Wichtiger Sicherheitshinweis"))
         for (p in Sicherheitshinweis.PUNKTE) {
             BasicText("• " + T(p), style = weiss.copy(fontSize = 12.sp, textAlign = TextAlign.Start))
@@ -1584,7 +1610,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val letzte = anfallKurz()
         MenueZeile(
             if (letzte.isEmpty()) T("Kalibrieren") else T("Neu kalibrieren"),
-            if (letzte.isEmpty()) T("Ruhig · Gehen · Zähneputzen · Anfall nachstellen ({0} × {1} s)", e.kalibDurchlaeufe, e.kalibDauerSekunden)
+            if (letzte.isEmpty()) T("Anfall nachstellen ({0} × {1} s)", e.kalibDurchlaeufe, e.kalibDauerSekunden)
             else T("Letzte Messung: {0}", letzte)
         ) { kalibrierungOeffnen(KalibArt.ANFALL, Phase.EINST_ERKENNUNG) }
 
@@ -1600,6 +1626,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         Zahl(T("Rhythmus bis"), "%.1f Hz".format(e.rhythmusMaxHz),
             minus = { e.rhythmusMaxHz = runde((e.rhythmusMaxHz - 0.5f).coerceAtLeast(e.rhythmusMinHz + 0.5f)) },
             plus = { e.rhythmusMaxHz = runde((e.rhythmusMaxHz + 0.5f).coerceAtMost(15f)) })
+        Schalter(T("Zuck-Erkennung"), e.zuckenAn) { e.zuckenAn = it }
+        BasicText(T("Schwächer als die Grenze, aber harte Einzelstöße mit Pausen – so sehen echte Anfälle aus."),
+            style = grau.copy(fontSize = 10.sp))
+        if (e.zuckenAn) {
+            Zahl(T("Zucken: Stärke ab"), "%.1f".format(e.zuckStaerke),
+                minus = { e.zuckStaerke = runde((e.zuckStaerke - 0.5f).coerceAtLeast(1f)) },
+                plus = { e.zuckStaerke = runde((e.zuckStaerke + 0.5f).coerceAtMost(30f)) })
+            Zahl(T("Zucken: Rhythmus ab"), "%.1f Hz".format(e.zuckHzMin),
+                minus = { e.zuckHzMin = runde((e.zuckHzMin - 0.5f).coerceAtLeast(0.5f)) },
+                plus = { e.zuckHzMin = runde((e.zuckHzMin + 0.5f).coerceAtMost(e.zuckHzMax - 0.5f)) })
+            Zahl(T("Zucken: Rhythmus bis"), "%.1f Hz".format(e.zuckHzMax),
+                minus = { e.zuckHzMax = runde((e.zuckHzMax - 0.5f).coerceAtLeast(e.zuckHzMin + 0.5f)) },
+                plus = { e.zuckHzMax = runde((e.zuckHzMax + 0.5f).coerceAtMost(12f)) })
+            Zahl(T("Zucken: Spitzigkeit ab"), "%.1f".format(e.zuckSpitz),
+                minus = { e.zuckSpitz = (Math.round((e.zuckSpitz - 0.1f) * 10f) / 10f).coerceAtLeast(1.5f) },
+                plus = { e.zuckSpitz = (Math.round((e.zuckSpitz + 0.1f) * 10f) / 10f).coerceAtMost(8f) })
+        }
         Schalter(T("Schritte als Filter"), e.schritteFiltern) { e.schritteFiltern = it }
         BasicText(T("Zählt die Uhr gerade Schritte und ist der Rhythmus langsam (bis {0} Hz), ist es Gehen – kein Verdacht.", "%.1f".format(SCHRITT_HZ_MAX)),
             style = grau.copy(fontSize = 10.sp))
@@ -1735,7 +1778,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         BasicText(T("Beim Notruf bekommen die Kontakte eine extra SMS mit allen Medikamenten – Info für Helfer."),
             style = grau.copy(fontSize = 10.sp))
         Spacer(Modifier.height(10.dp))
-        Knopf(T("‹ Zurück"), Color.DarkGray) { phase = Phase.MENUE }
+        Knopf(T("‹ Zurück"), Color.DarkGray) { phase = Phase.EINSTELLUNGEN }
     }
 
     @Composable

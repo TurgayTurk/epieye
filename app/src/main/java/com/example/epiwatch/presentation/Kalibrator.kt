@@ -65,7 +65,7 @@ fun anleitungText(a: String): String = a.split("\n").filter { it.isNotBlank() }.
  * die Bewegungen so nachstellen, wie andere sie gesehen haben – lieber zu schwach als zu stark
  * (simuliertes kräftiges Zittern ist stärker als echte Anfälle und treibt den Grenz-Vorschlag hoch).
  */
-fun nachstellenSchritt(arten: Set<String>): KalibrierSchritt {
+fun nachstellenSchritt(arten: Set<String>, haltung: String = ""): KalibrierSchritt {
     val bewegt = arten.intersect(setOf("tk", "fm", "hk"))
     val still = bewegt.isEmpty() && Anfallsarten.PULS_ART in arten
     val zeilen = mutableListOf(N("Setz oder leg dich so hin, wie deine Anfälle meist kommen, und stell die Bewegungen nach, wie andere sie bei dir gesehen haben – lieber zu schwach als zu stark."))
@@ -74,17 +74,23 @@ fun nachstellenSchritt(arten: Set<String>): KalibrierSchritt {
     if ("hk" in arten) zeilen += N("Hyperkinetisch: im Liegen strampeln und um dich schlagen.")
     if (Anfallsarten.PULS_ART in arten) zeilen += N("Fokal mit Bewusstseinsstörung: still sitzen, starren, mit den Fingern nesteln.")
     if (still) zeilen += N("Deine Anfälle zeigen kaum Bewegung – diese Kalibrierung hilft wenig. Wichtiger ist „Puls dauerhaft messen“; du kannst sie auch weglassen.")
-    val bild = if ("tk" in arten || "hk" in arten || (bewegt.isEmpty() && !still)) Bild.LIEGEN else Bild.SITZEN
+    // Haltung: „L“ liegend / „S“ sitzend (vom Benutzer gewählt), sonst nach Anfallsarten
+    val bild = when (haltung) {
+        "L" -> Bild.LIEGEN
+        "S" -> Bild.SITZEN
+        else -> if ("tk" in arten || "hk" in arten || (bewegt.isEmpty() && !still)) Bild.LIEGEN else Bild.SITZEN
+    }
     return KalibrierSchritt(N("Anfall nachstellen"), zeilen.joinToString("\n"), bild)
 }
 
-/** Schritte der Anfall-Kalibrierung; der letzte richtet sich nach den gewählten Anfallsarten. */
-fun anfallSchritte(arten: Set<String>) = listOf(
-    KalibrierSchritt(N("Ruhig"), N("Arm ruhig auf den Tisch legen"), Bild.RUHIG),
-    KalibrierSchritt(N("Gehen"), N("Normal durch den Raum gehen"), Bild.GEHEN),
-    KalibrierSchritt(N("Zähneputzen"), N("Zähne putzen oder ähnlich schnelle Handbewegung – egal, an welcher Hand die Uhr ist"), Bild.ZAEHNE),
-    nachstellenSchritt(arten),
-)
+/**
+ * Anfall-Kalibrierung = nur „Anfall nachstellen“ (seit v84). Alltagsbewegungen (Gehen, Zähneputzen, Tanzen …)
+ * kommen aus Standardwerten, aus benannten Fehlalarmen und aus „Alltag aufnehmen“ (Aktivität nachstellen).
+ */
+fun anfallSchritte(arten: Set<String>, haltung: String = "") = listOf(nachstellenSchritt(arten, haltung))
+
+/** Alltag ohne gespeicherte Beispiele: Gehen ≈ 3,8 (Messung des Autors) – Bezug für die Grenz-Prüfung. */
+const val ALLTAG_STANDARD = 3.8f
 
 val STURZ_SCHRITTE = listOf(
     KalibrierSchritt(N("Klatschen"), N("Kräftig in die Hände klatschen"), Bild.KLATSCHEN),
@@ -170,26 +176,21 @@ object Kalibrator {
     private fun anfallAuswahlBestimmen() {
         val e = Einstellungen.holen(app)
         Aktivitaeten.laden(app)
-        anfallAlle = anfallSchritte(e.anfallsarten)
-        anfallAuswahl = if (!e.kalibKurz) anfallAlle else anfallAlle.filter { s ->
-            val bib = BIB_NAME[s.name] ?: return@filter true
-            Aktivitaeten.beispiele.count { it.name == bib && it.art == AktArt.ALLTAG } < e.lernenMinBeispiele
-        }
+        anfallAlle = anfallSchritte(e.anfallsarten, Speicher.prefs(app, "kalib").getString("haltung", "") ?: "")
+        anfallAuswahl = anfallAlle
     }
 
-    /** Weggelassene Alltags-Schritte: höchster Ø-Wert ihrer Beispiele in der Bibliothek (für die Grenz-Prüfung). */
+    /** Alltag für die Grenz-Prüfung: höchster Ø von Gehen/Zähneputzen aus der Bibliothek, sonst [ALLTAG_STANDARD]. */
     fun alltagAusBibliothek(): Float {
         if (art != KalibArt.ANFALL) return 0f
-        val weg = anfallAlle.filter { it !in anfallAuswahl }.mapNotNull { BIB_NAME[it.name] }
-        return weg.maxOfOrNull { n ->
+        return BIB_NAME.values.mapNotNull { n ->
             val w = Aktivitaeten.beispiele.filter { it.name == n && it.art == AktArt.ALLTAG }.map { it.m.mittel }.filter { !it.isNaN() }
-            if (w.isEmpty()) 0f else w.average().toFloat()
-        } ?: 0f
+            if (w.isEmpty()) null else w.average().toFloat()
+        }.maxOrNull() ?: ALLTAG_STANDARD
     }
 
     /** Weggelassene Schritte (Namen), z. B. für den Hinweis „aus der Bibliothek“. */
-    fun weggelassen(): List<String> =
-        if (art == KalibArt.ANFALL) anfallAlle.filter { it !in anfallAuswahl }.map { it.name } else emptyList()
+    fun weggelassen(): List<String> = emptyList()
 
     val schritte: List<KalibrierSchritt> get() = when (art) {
         KalibArt.ANFALL -> anfallAuswahl
@@ -211,6 +212,25 @@ object Kalibrator {
     private val werteZ = ArrayList<Float>()
     private val werteStaerke = ArrayList<Float>()
 
+    /**
+     * Rohdaten des laufenden Durchlaufs (Zeit ms; Bewegung x,y,z m/s²; Schwerkraft-Richtung x,y,z) – werden nach jedem
+     * Durchlauf als CSV gespeichert (`kalib_roh/` im geräteverschlüsselten Speicher, die neuesten 30 Dateien), damit
+     * z. B. ein nach Video nachgestellter Anfall später genau ausgewertet werden kann (Standardwerte, Tests).
+     * Holen per ADB: `adb exec-out run-as io.github.turgayturk.epieye tar c -C /data/user_de/0/io.github.turgayturk.epieye/files kalib_roh > kalib_roh.tar`
+     */
+    private val roh = StringBuilder()
+    private var rohStartTs = 0L
+
+    // Schwerkraft je Messwert (gleich lang wie werteX …) und Schritte – für alle Lern-Merkmale (Lage, Rhythmus-Verlauf)
+    private val schwerX = ArrayList<Float>()
+    private val schwerY = ArrayList<Float>()
+    private val schwerZ = ArrayList<Float>()
+    private var schritteLauf = 0
+    private var mitSchritten = false
+    /** Lern-Merkmale je Durchlauf – parallel zu [laeufeJetzt] / [laeufe]. */
+    private val merkmaleJetzt = ArrayList<Merkmale>()
+    private val merkmaleLaeufe = ArrayList<List<Merkmale>>()
+
     /** Trennt Schwerkraft und Bewegung – dieselbe Rechnung wie die Überwachung (siehe [LageRechner]). */
     private var lage: LageRechner? = null
 
@@ -224,6 +244,7 @@ object Kalibrator {
 
     private val horcher = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type == Sensor.TYPE_STEP_DETECTOR) { schritteLauf++; return }
             val l = lage ?: return
             val v = event.values
             if (event.sensor.type == Sensor.TYPE_GYROSCOPE) l.drehung(event.timestamp, v[0], v[1], v[2])
@@ -243,10 +264,20 @@ object Kalibrator {
         vonHandy = handy
         laeufe.clear()
         laeufeJetzt.clear()
+        merkmaleLaeufe.clear(); merkmaleJetzt.clear()
         schrittNummer = 0
         stufe = KalibStufe.ANLEITUNG
         fehler = ""
         offen = true
+        statusSenden()
+    }
+
+    /** Haltung beim Anfall-Nachstellen umschalten (liegend ↔ sitzend) – wird gemerkt. */
+    fun haltungWechseln() {
+        if (!offen || art != KalibArt.ANFALL || stufe != KalibStufe.ANLEITUNG) return
+        val neu = if (schritt.bild == Bild.LIEGEN) "S" else "L"
+        Speicher.prefs(app, "kalib").edit().putString("haltung", neu).apply()
+        anfallAuswahlBestimmen()
         statusSenden()
     }
 
@@ -261,7 +292,8 @@ object Kalibrator {
     private fun aktivitaetSpeichern() {
         val l = laeufe.lastOrNull() ?: return
         val a = when (aktivName) { Aktivitaeten.ANFALL_NAME -> AktArt.ANFALL; Aktivitaeten.STURZ_NAME -> AktArt.STURZ; else -> AktArt.ALLTAG }
-        for (d in l) Aktivitaeten.hinzufuegen(app, aktivName, a, 'K', Merkmale.ausDurchlauf(d))
+        val m = merkmaleLaeufe.lastOrNull()
+        l.forEachIndexed { i, d -> Aktivitaeten.hinzufuegen(app, aktivName, a, 'K', m?.getOrNull(i) ?: Merkmale.ausDurchlauf(d)) }
         Protokoll.schreiben(app, T("Aufgenommen: {0} – {1} Beispiele ({2})", T(aktivName), l.size,
             l.joinToString(" / ") { "Ø %.1f · %.1f Hz".format(it.mittel, it.hz) }), Art.SYSTEM)
     }
@@ -297,7 +329,7 @@ object Kalibrator {
         messungStoppen()
         Waechter.kalibrierungBis = 0L
         if (stufe in listOf(KalibStufe.VORLAUF, KalibStufe.AUFNAHME, KalibStufe.PAUSE)) {
-            laeufeJetzt.clear()
+            laeufeJetzt.clear(); merkmaleJetzt.clear()
             stufe = KalibStufe.ANLEITUNG
         }
         if (offen) statusSenden()
@@ -308,6 +340,7 @@ object Kalibrator {
         if (stufe != KalibStufe.SCHRITT_FERTIG) return
         laeufe.add(laeufeJetzt.toList())
         laeufeJetzt.clear()
+        merkmaleLaeufe.add(merkmaleJetzt.toList()); merkmaleJetzt.clear()
         if (schrittNummer < schritte.size - 1) {
             schrittNummer++
             stufe = KalibStufe.ANLEITUNG
@@ -321,7 +354,7 @@ object Kalibrator {
 
     fun wiederholen() {
         if (stufe != KalibStufe.SCHRITT_FERTIG) return
-        laeufeJetzt.clear()
+        laeufeJetzt.clear(); merkmaleJetzt.clear()
         stufe = KalibStufe.ANLEITUNG
         statusSenden()
     }
@@ -379,6 +412,7 @@ object Kalibrator {
             "oeffnen" -> oeffnen(context, if (teile.getOrNull(1) == "STURZ") KalibArt.STURZ else KalibArt.ANFALL, handy = true)
             "aufnehmen" -> aufnehmen(context, teile.drop(1).joinToString("|"), handy = true)
             "start" -> starten()
+            "haltung" -> haltungWechseln()
             "abbrechen" -> abbrechen()
             "weiter" -> uebernehmen()
             "wiederholen" -> wiederholen()
@@ -400,7 +434,7 @@ object Kalibrator {
         val dauer = e.kalibDauerSekunden
         val pause = e.kalibPauseSekunden
         val gesamtMs = (KALIB_VORLAUF + n * (dauer + pause) + 30) * 1000L
-        laeufeJetzt.clear()
+        laeufeJetzt.clear(); merkmaleJetzt.clear()
         Waechter.kalibrierungBis = System.currentTimeMillis() + gesamtMs
         // Prozessor wach halten, auch wenn der Bildschirm der Uhr aus ist (Steuerung vom Handy)
         if (wach == null) {
@@ -430,6 +464,8 @@ object Kalibrator {
             messungStoppen()
             val d = durchlaufAuswerten(dauer)
             laeufeJetzt.add(d)
+            merkmaleJetzt.add(laufMerkmale(dauer, d))
+            rohSpeichern(i, dauer, d)
             Log.i("EpiEye", "Kalibrierung %s #%d: Ø %.2f | Max %.2f | %.1f Hz".format(schritt.name, i + 1, d.mittel, d.max, d.hz))
             Klang.kalibEnde()
             vibrieren(VibrationEffect.createWaveform(longArrayOf(0, 150, 120, 150), -1))
@@ -448,6 +484,8 @@ object Kalibrator {
 
     private fun messungStarten() {
         werteX.clear(); werteY.clear(); werteZ.clear(); werteStaerke.clear()
+        roh.setLength(0); rohStartTs = 0L
+        schwerX.clear(); schwerY.clear(); schwerZ.clear(); schritteLauf = 0
         maxG = 0f
         staerke = 0f
         val sm = app.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -457,13 +495,21 @@ object Kalibrator {
         val e = Einstellungen.holen(app)
         val rate = if (e.sturzAn) (if (e.akkuSturzRate <= 25) 25 else 50) else 25
         if (s != null && !sensorAn) {
-            lage = LageRechner(gyro != null) { _, lx, ly, lz, gx, gy, gz ->
+            lage = LageRechner(gyro != null) { ts, lx, ly, lz, gx, gy, gz ->
                 bewegung(lx, ly, lz)
+                schwerX.add(gx); schwerY.add(gy); schwerZ.add(gz)
+                if (rohStartTs == 0L) rohStartTs = ts
+                roh.append((ts - rohStartTs) / 1_000_000L).append(';')
+                    .append(r2(lx)).append(';').append(r2(ly)).append(';').append(r2(lz)).append(';')
+                    .append(r2(gx)).append(';').append(r2(gy)).append(';').append(r2(gz)).append('\n')
                 // Beim Nachstellen: Lage der Uhr (Schwerkraft-Richtung) mitteln → Anfall-Profil
                 if (art == KalibArt.ANFALL && istAnfallSchritt(schritt.name)) { gSumme[0] += gx; gSumme[1] += gy; gSumme[2] += gz; gAnzahl++ }
             }
             sm.registerListener(horcher, s, 1_000_000 / rate, 0)
             gyro?.let { sm.registerListener(horcher, it, 1_000_000 / rate, 0) }
+            // Schritte zählen (Gehen/Tanzen vs. Anfall) – wie die Überwachung
+            val schritt = sm.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+            mitSchritten = schritt != null && sm.registerListener(horcher, schritt, SensorManager.SENSOR_DELAY_NORMAL)
             sensorAn = true
         }
     }
@@ -498,6 +544,71 @@ object Kalibrator {
     }
 
     private fun r1(w: Float): Double = (w * 10f).roundToInt() / 10.0
+    private fun r2(w: Float): String = ((w * 100f).roundToInt() / 100.0).toString()
+
+    /**
+     * Alle Lern-Merkmale eines Durchlaufs – so gerechnet wie bei der Überwachung (je Sekunde Rhythmus der letzten 5 s
+     * und Lage der Uhr), damit Aufnahmen und echte Ereignisse vergleichbar sind. Ohne Puls (bei Nachstellung sinnlos).
+     */
+    private fun laufMerkmale(dauer: Int, d: Durchlauf): Merkmale {
+        val n = werteStaerke.size
+        if (art == KalibArt.STURZ || n < 20 || dauer <= 0 || schwerX.size != n) return Merkmale.ausDurchlauf(d)
+        val proSek = n / dauer.toFloat()
+        val hz = ArrayList<Float>()
+        val lx = ArrayList<Float>(); val ly = ArrayList<Float>(); val lz = ArrayList<Float>()
+        var summeMax = 0f; var summeMittel = 0f
+        for (s in 1..dauer) {
+            val ende = (s * proSek).toInt().coerceAtMost(n)
+            val anfang = ((s - 1) * proSek).toInt().coerceIn(0, ende)
+            if (ende - anfang < 2) continue
+            val teil = werteStaerke.subList(anfang, ende)
+            summeMax += teil.max(); summeMittel += teil.average().toFloat()
+            if (s >= 3) {
+                val von = ((s - 5) * proSek).toInt().coerceAtLeast(0)
+                hz.add(rhythmusHz(hauptAchse(werteX.subList(von, ende), werteY.subList(von, ende), werteZ.subList(von, ende)),
+                    (ende - von) / proSek))
+            }
+            val gx = schwerX.subList(anfang, ende).average().toFloat()
+            val gy = schwerY.subList(anfang, ende).average().toFloat()
+            val gz = schwerZ.subList(anfang, ende).average().toFloat()
+            val b = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(0.1f)
+            lx.add(gx / b * 100); ly.add(gy / b * 100); lz.add(gz / b * 100)
+        }
+        if (hz.isEmpty() || lx.isEmpty()) return Merkmale.ausDurchlauf(d)
+        fun streu(w: List<Float>): Float {
+            val m = w.average().toFloat()
+            return sqrt(w.sumOf { ((it - m) * (it - m)).toDouble() }.toFloat() / w.size)
+        }
+        return Merkmale(
+            mittel = d.mittel,
+            max = d.max,
+            hz = hz.average().toFloat(),
+            hzStreu = streu(hz),
+            schritte = if (mitSchritten) schritteLauf / dauer.toFloat() else Float.NaN,
+            lageStreu = sqrt(streu(lx).let { it * it } + streu(ly).let { it * it } + streu(lz).let { it * it }),
+            lageZ = lz.average().toFloat(),
+            spitz = summeMax / summeMittel.coerceAtLeast(0.1f),
+        )
+    }
+
+    /** Rohdaten eines Durchlaufs als CSV speichern; ältere Dateien über 30 werden gelöscht. */
+    private fun rohSpeichern(durchlauf: Int, dauer: Int, d: Durchlauf) {
+        if (roh.isEmpty()) return
+        try {
+            val ordner = java.io.File(app.createDeviceProtectedStorageContext().filesDir, "kalib_roh").apply { mkdirs() }
+            val zeit = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+            val name = (if (art == KalibArt.AKTIVITAET) aktivName else schritt.name)
+                .replace(Regex("[^A-Za-z0-9ÄÖÜäöüß]+"), "_")
+            val kopf = "# EpiEye Kalibrierung ${art.name} · $name · Durchlauf ${durchlauf + 1} · $dauer s · " +
+                "Ø %.2f · max %.2f · %.2f Hz\n".format(java.util.Locale.US, d.mittel, d.max, d.hz) +
+                "ms;lx;ly;lz;gx;gy;gz\n"
+            java.io.File(ordner, "${zeit}_${name}_${durchlauf + 1}.csv").writeText(kopf + roh.toString())
+            ordner.listFiles()?.sortedByDescending { it.name }?.drop(30)?.forEach { it.delete() }
+            Log.i("EpiEye", "Rohdaten gespeichert: $name #${durchlauf + 1} (${roh.length / 1024} kB)")
+        } catch (e: Exception) {
+            Log.e("EpiEye", "Rohdaten speichern", e)
+        }
+    }
 
     /** Ergebnis der Anfall-Kalibrierung dauerhaft speichern (wird auch ans Handy geschickt) + Eintrag im Verlauf. */
     private fun anfallSpeichern() {
@@ -535,7 +646,8 @@ object Kalibrator {
         schritte.forEachIndexed { i, s ->
             val (name, a) = zuordnung[s.name] ?: return@forEachIndexed
             val l = laeufe.getOrNull(i) ?: return@forEachIndexed
-            Aktivitaeten.kalibrierungErsetzen(app, name, a, l.map { Merkmale.ausDurchlauf(it) })
+            val m = merkmaleLaeufe.getOrNull(i)
+            Aktivitaeten.kalibrierungErsetzen(app, name, a, l.mapIndexed { j, d -> m?.getOrNull(j) ?: Merkmale.ausDurchlauf(d) })
         }
         Protokoll.schreiben(app, T("Kalibrierung Anfall ({0} Durchläufe): {1}", e.kalibDurchlaeufe, text), Art.SYSTEM)
         // Haltung beim Nachstellen → Anfall-Profil (in dieser Lage niedrigere Grenze, änderbar am Handy)

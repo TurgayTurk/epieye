@@ -90,6 +90,12 @@ object Sicherheitshinweis {
         "${i.versionName} (${i.longVersionCode})"
     } catch (_: Exception) { "?" }
 
+    /** Version + wann diese Version installiert wurde – zeigt sofort, ob ein neuer Build drauf ist. */
+    fun versionLang(c: Context): String = try {
+        val i = c.packageManager.getPackageInfo(c.packageName, 0)
+        version(c) + " · " + java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY).format(java.util.Date(i.lastUpdateTime))
+    } catch (_: Exception) { version(c) }
+
     /** Gerät und Android-Version, z. B. „SM-L715F · Android 16“. */
     fun geraet(): String = "${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}"
 }
@@ -144,7 +150,7 @@ fun SicherheitshinweisSeite(ansehen: Boolean, fertig: () -> Unit) {
             }
             HorizontalDivider()
             Text(T("Über EpiEye"), style = MaterialTheme.typography.titleMedium, color = farben.primary)
-            Text(T("Version {0}", Sicherheitshinweis.version(c)), style = MaterialTheme.typography.bodySmall)
+            Text(T("Version {0}", Sicherheitshinweis.versionLang(c)), style = MaterialTheme.typography.bodySmall)
             Text(Sicherheitshinweis.COPYRIGHT, style = MaterialTheme.typography.bodySmall)
             Text(
                 T("Freie Software unter der GNU General Public License v3. Du darfst sie nutzen, ändern und weitergeben – ohne jede Gewährleistung. Lizenztext: {0}", Sicherheitshinweis.LIZENZ_LINK),

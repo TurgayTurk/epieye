@@ -1,6 +1,10 @@
 package com.example.epiwatch.mobile
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothManager
+import android.content.pm.PackageManager
 import android.companion.AssociationInfo
 import android.companion.AssociationRequest
 import android.companion.BluetoothDeviceFilter
@@ -45,14 +49,41 @@ object AnrufErkennung {
      * Startet die Anmeldung als Begleit-App der Uhr. Das System zeigt einen Dialog („EpiEye darf … verwalten?“);
      * [dialogOeffnen] startet ihn (IntentSender), [fertig] meldet Erfolg oder Fehlertext – nie still.
      */
-    fun koppeln(a: Activity, dialogOeffnen: (IntentSender) -> Unit, fertig: (ok: Boolean, text: String?) -> Unit) {
+    /**
+     * Bluetooth-Adresse der gekoppelten Uhr aus den gekoppelten Geräten des Handys (braucht ab Android 12
+     * „Geräte in der Nähe“ = BLUETOOTH_CONNECT). Bevorzugt den Namen des Wear-OS-Knotens, sonst ein Gerät mit „Watch“.
+     */
+    @SuppressLint("MissingPermission")
+    fun uhrAdresse(c: Context, uhrName: String): String? = try {
+        if (Build.VERSION.SDK_INT >= 31 &&
+            c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) null
+        else {
+            val g = c.getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices.orEmpty()
+            fun n(d: android.bluetooth.BluetoothDevice) = d.name.orEmpty()
+            (g.firstOrNull { uhrName.isNotBlank() && n(it).equals(uhrName, true) }
+                ?: g.firstOrNull { uhrName.isNotBlank() && n(it).isNotBlank() && (n(it).contains(uhrName, true) || uhrName.contains(n(it), true)) }
+                ?: g.firstOrNull { n(it).contains("Watch", true) })?.address
+        }
+    } catch (e: Exception) {
+        Log.w("EpiEye", "Gekoppelte Uhr nicht lesbar", e); null
+    }
+
+    /**
+     * @param uhrName Name der verbundenen Uhr (Wear-OS-Knoten, z. B. „Galaxy Watch Ultra (5ABC)“) – dann zeigt der
+     * Dialog nur Bluetooth-Geräte mit diesem Namen statt einer Liste unbenannter Adressen. Leer = alle Geräte.
+     */
+    fun koppeln(a: Activity, uhrName: String, adresse: String?, dialogOeffnen: (IntentSender) -> Unit, fertig: (ok: Boolean, text: String?) -> Unit) {
         if (!moeglich()) { fertig(false, T("Erst ab Android 13 möglich")); return }
         try {
             val cdm = a.getSystemService(CompanionDeviceManager::class.java)
             val anfrage = AssociationRequest.Builder()
                 .setDeviceProfile(AssociationRequest.DEVICE_PROFILE_WATCH)
-                .addDeviceFilter(BluetoothDeviceFilter.Builder().build())
-                .setSingleDevice(false)
+                .addDeviceFilter(BluetoothDeviceFilter.Builder().apply {
+                    // Beste Wahl: genau die gekoppelte Uhr (Adresse) → Dialog zeigt nur „EpiEye darf <Uhr> verwalten?“
+                    if (adresse != null) setAddress(adresse)
+                    else if (uhrName.isNotBlank()) setNamePattern(java.util.regex.Pattern.compile(".*" + java.util.regex.Pattern.quote(uhrName) + ".*"))
+                }.build())
+                .setSingleDevice(adresse != null)
                 .build()
             cdm.associate(anfrage, a.mainExecutor, object : CompanionDeviceManager.Callback() {
                 override fun onAssociationPending(intentSender: IntentSender) = dialogOeffnen(intentSender)

@@ -142,6 +142,14 @@ Once per second the watch looks back at the **last 5 seconds** of data and asks 
 
 Only if **both** conditions are met does the second count as a **suspicious second**.
 
+**Jerk rule (`Zuck-Erkennung`, since v88, default on).** A second also counts as suspicious if **all** of this is true at the same time:
+- the average strength is **≥ 4**, so below the main threshold;
+- the rhythm is **1 – 3 Hz**;
+- the **peakiness** is **≥ 3.2**. Peakiness is the sum of the strongest value of each of the last 5 seconds, divided by the sum of their averages;
+- the step filter does not see walking.
+
+Peakiness is high when the movement consists of single hard jolts with pauses in between, which is what a real seizure looks like. Walking, dancing, running and brushing teeth are more even and stay below it. Clapping is just as peaky; slow clapping can trigger, and learning takes care of it. The rule applies to the *General* detector only.
+
 ### From suspicion to alarm
 
 - The first suspicious second switches the state to **Suspicion**: a new group is started in the history, and the watch screen opens (silently).
@@ -151,14 +159,23 @@ Only if **both** conditions are met does the second count as a **suspicious seco
 
 ### Why strength **and** rhythm
 
-| Activity | Avg. strength | Rhythm | Triggers? |
-|---|---|---|---|
-| Arm resting on a table | ~0.1 | – | No — far too weak |
-| Walking | ~3.8 | ~0.8 Hz | No — too weak, rhythm too slow |
-| Brushing teeth | ~1.3 | ~4.1 Hz | No — right rhythm, but too weak |
-| Strong, fast shaking (seizure simulation) | ~31 | ~4.7 Hz | **Yes** |
+Raw data recorded on the author's watch on 28 Nov 2026. Each row is 3–9 runs of 10 s. The re-enacted seizures followed a video of a real tonic-clonic seizure, lying down, three of them right after a fall onto the bed:
 
-*Values measured with the built-in calibration on the author's watch.* Brushing teeth shows why rhythm alone is not enough, and walking shows why strength alone is not enough. Requiring the condition for several seconds **in a row** filters out short movements such as clapping or shaking water off the hands.
+| Activity | Avg. strength | Rhythm | Peakiness | Main rule (≥ 10, 2–8 Hz) | Jerk rule |
+|---|---|---|---|---|---|
+| **Re-enacted seizure** (9 runs) | **4 – 7** | **1.2 – 2.2 Hz** | **2.9 – 5.5** | 0 of 9 ✗ | **7 of 9 ✓** |
+| Walking | 5.5 – 5.8 | 1.0 Hz | 1.9 – 2.0 | – | – |
+| Running | 18 – 23 | 1.6 – 2.2 Hz | 2.8 | 1 of 3 | – |
+| Dancing | 13 – 14 | 1.5 – 2.0 Hz | 2.7 – 3.0 | 1 of 3 | – |
+| Clapping | 8 – 12 | 2.3 – 4.1 Hz | 3.8 – 4.6 | 2 of 3 | 1 of 3 (slow) |
+| Brushing teeth | 6.5 – 17 | 3.4 – 5.4 Hz | 2.1 – 2.7 | 3 of 6 | – |
+
+The table counts per run, without the step filter or learning. In 6.4 hours of the author's everyday life the jerk rule fired only once, during a deliberate seizure test.
+
+> [!IMPORTANT]
+> **Earlier versions used deliberate strong shaking (~31 at ~4.7 Hz) as the seizure reference, and that was unrealistic.** A re-enacted real seizure is far weaker, slower and made of single jolts. The main rule alone (≥ 10) catches **none** of the re-enacted seizures, but it does catch a lot of everyday movement. That is why the jerk rule exists. These defaults apply to everybody, whatever seizure types are chosen. Your own calibration and learning then adjust them to you.
+
+*Earlier measurements (v1–v87): arm on the table ~0.1, walking ~3.8 at ~0.8 Hz, gentle brushing ~1.3 at ~4.1 Hz.* Brushing teeth shows why rhythm alone is not enough, and walking shows why strength alone is not enough. Requiring the condition for several seconds **in a row** filters out short movements such as clapping or shaking water off the hands.
 
 ### Rhythm slowing, onset and stillness afterwards
 
@@ -187,6 +204,12 @@ When a suspicion would raise an alarm, EpiEye compares it with all examples (str
 - that activity is not known to be indistinguishable from a seizure (see below),
 - the movement is not very strong (**below 2 × the strength threshold**), and the suspicion has lasted less than `Immer Alarm nach` (**30 s**).
 
+**Pre-installed examples.** Since v88 the watch starts with 27 examples measured on the author's watch: 9 re-enacted seizures, plus walking, running, dancing, clapping and brushing teeth. They are listed on the phone as *vorinstalliert* (pre-installed) and can be deleted like any other example. Sports, cleaning, housework and everything else is learned per person from named false alarms. Learning also uses a new feature, **peakiness**.
+
+**Recorded examples carry all features.** Every calibration or recording run stores the full set of learning features. That is strength, peak, rhythm and its spread, steps, orientation change and tilt, all computed per second like during monitoring. Heart rate is left out, because a re-enactment does not raise it. Before v83 only strength, peak and rhythm were stored.
+
+**False alarms that resemble a seizure are recorded, never filtered.** When a named false alarm is close to a seizure example, the history notes it as *“⚠ Fehlalarm „Tanzen“ ähnelt einem Anfall (78 %) – so eine Bewegung löst weiter Alarm aus”* (false alarm resembles a seizure, still raises the alarm). When a new seizure example is close to saved false alarms, the history lists which ones. On the phone (*Lernen*, open an activity), every everyday example shows its similarity to the nearest seizure example. Examples that count as close are marked in orange.
+
 Otherwise the alarm comes as usual. **Contradictions** are shown on the watch and phone: an activity whose examples look like seizures (*“'Dancing' looks like a seizure to the watch – it will not be filtered out”*), and almost identical movements given different names.
 
 ### Adding a missed seizure or fall later (phone)
@@ -199,7 +222,7 @@ Otherwise the alarm comes as usual. **Contradictions** are shown on the watch an
 
 ### Shorter calibration
 
-`Kurz kalibrieren` (**on**, *Settings → Kalibrierung*): the seizure calibration skips *walking* and *brushing teeth* when the activity list already has at least `Beispiele mindestens` examples of them; *calm* and *re-enact seizure* always stay. The result screen then uses the stored examples for the threshold check and offers **“Use limit N”** — a suggested strength limit 40 % of the way from everyday movement to shaking (closer to everyday = more sensitive).
+*(Removed in v84: `Kurz kalibrieren` — the seizure calibration no longer has everyday steps.)* Previously: the seizure calibration skipped *walking* and *brushing teeth* when the activity list already had at least `Beispiele mindestens` examples of them; *calm* and *re-enact seizure* always stay. The result screen then uses the stored examples for the threshold check and offers **“Use limit N”** — a suggested strength limit 40 % of the way from everyday movement to shaking (closer to everyday = more sensitive).
 
 ### Continuous recording
 
@@ -333,14 +356,21 @@ Heart rate is used as a **confirmation, not a condition** — about 30–40 % of
 
 **From the phone:** *Einstellungen → Kalibrierung → Anfall kalibrieren / Sturz kalibrieren*. The phone is the remote control and the big screen (animation, instructions, countdown, live value, results, repeat/next); measuring still happens on the watch, which also beeps and vibrates. The watch screen may stay off — monitoring must be running then (Android only delivers sensor data in the background to a foreground service). The watch app, if open, shows the same steps.
 
-Calibration measures **your own** typical movements so that you can see how far they are from the alarm thresholds. It has four steps:
+Calibration measures **your own** movements so that you can see how far they are from the alarm thresholds. Since v84 there are two separate kinds.
 
-| Step | Instruction |
-|---|---|
-| `Ruhig` (Still) | Rest your arm on the table. |
-| `Gehen` (Walking) | Walk normally around the room. |
-| `Zähneputzen` (Brushing teeth) | Brush your teeth or make a similarly fast hand movement — no matter which hand wears the watch. |
-| `Anfall nachstellen` (Re-enact seizure) | Sit or lie down the way your seizures usually happen and re-enact the movements as others have seen them — **rather too weak than too strong**. The instruction and the picture follow *My seizure types*: tonic-clonic → lying, stiffen briefly, then rhythmic jerking that slows down; focal motor → only the affected arm, weakly; hyperkinetic → lying, thrashing; focal with impaired awareness → sitting still, staring, fumbling with the fingers. If only *focal with impaired awareness* is chosen, the step says that calibration helps little and continuous heart rate matters more. The **watch position** during this step is saved as the seizure profile *“Haltung aus der Kalibrierung”* (lower limit in this position; replaced at each calibration, editable on the phone). Until v61 this step was *Zittern* (strong shaking with a hanging arm). |
+**Why re-enact instead of shaking?** Shaking your arm on purpose is much stronger and more regular than a real seizure. A threshold placed below such shaking can still be far above a real seizure. So the seizure calibration asks you to **re-enact a real seizure**: the posture, the stiffening, the jerking and how it slows down, the way others saw it or the way it looks in a video.
+
+**Posture is your choice, not your seizure type.** The picture and instruction start from *My seizure types*: lying for tonic-clonic and hyperkinetic, sitting for focal types only. The button on the instruction screen (*Liegend · antippen: sitzend* / *Sitzend · antippen: liegend*) switches it at any time. Pick the position you are usually in when a seizure happens. The measuring is the same in both positions; only the picture, the instruction and the saved posture profile change.
+
+- **`Anfall kalibrieren` (Calibrate seizure)** has only one step: **`Anfall nachstellen`** (re-enact seizure). Sit or lie down the way your seizures usually happen and re-enact the movements as others have seen them, or as in a video of one of your seizures. Do it **rather too weak than too strong**. The instruction and the picture follow *My seizure types*:
+  - tonic-clonic: lying, stiffen briefly, then rhythmic jerking that slows down;
+  - focal motor: only the affected arm, weakly;
+  - hyperkinetic: lying, thrashing;
+  - focal with impaired awareness: sitting still, staring, fumbling with the fingers.
+
+  The picture shows **lying** (tonic-clonic, hyperkinetic) or **sitting** (only focal types). A button on the instruction screen (watch and phone, *Liegend · antippen: sitzend*) switches between them, and the choice is remembered.
+  The **watch position** during this step is saved as the seizure profile *“Haltung aus der Kalibrierung”* (posture from calibration). In that posture a lower limit applies. The profile is replaced at each calibration and can be edited on the phone. Everyday reference values no longer need to be measured each time. They come from your saved walking and brushing-teeth examples, or from the built-in standard (walking ≈ 3.8). Before v84 this calibration also had the steps *Ruhig*, *Gehen* and *Zähneputzen* (still, walking, brushing teeth).
+- **`Alltag aufnehmen (kein Anfall)` (Record everyday movement, not a seizure)**: choose a movement from the list (walking, dancing, clapping, brushing teeth, sports, housework … or your own names) and act it out. On the phone you can also create a new name (*＋ Eigener Name …*). Each run is stored as an example of that activity for learning, exactly like a named false alarm.
 
 ### How a step runs
 
@@ -369,6 +399,8 @@ The animations follow the look of Samsung's own measuring guides on the Galaxy W
 
 Calibration uses exactly the same analysis code as the background monitoring, so what you see is what the detector sees.
 
+**Raw data:** after every run the watch saves the raw motion values as CSV: time in ms, movement x/y/z in m/s², and the direction of gravity. Files go to `kalib_roh/` in device-protected storage, and the newest 30 files are kept. They are for the developer, for example to derive default thresholds from a seizure re-enacted after a video. With a debug build you can fetch them with `adb exec-out run-as io.github.turgayturk.epieye tar c -C /data/user_de/0/io.github.turgayturk.epieye/files kalib_roh > kalib_roh.tar`. On the phone, *Einstellungen → Lernen → Anfall → Anfall nachstellen (aufnehmen)* records the seizure on its own, without the other calibration steps. Monitoring is paused while it runs, so no alarm is sent.
+
 ---
 
 ## Medication reminders
@@ -393,7 +425,7 @@ flowchart LR
 - Every step goes into the history (filter *Medikamente*): reminder, taken (with delay), later, missed — useful for the doctor.
 - Reminders are scheduled with exact alarms that also fire in deep sleep, and are re-planned after a reboot, an app update and when the time or time zone changes.
 - **Medication list in the emergency SMS:** when an alarm is sent, every contact also gets a separate SMS with **all** medications — name, times or *as needed*, intake hint and note — so helpers and paramedics know what the person takes. Example: *“EpiEye – Medikamente von Alex: Tablette A 500 mg (08:00, 20:00, zum essen); Tablette B (bei Bedarf, wenn Blutdruck über 140)”*. Can be switched off (*Liste in Notfall-SMS*).
-- Medications can be managed on the **watch** (*Menu → Medikamente*: times in steps of 1 h / 15 min, days *daily / Mon–Fri / Sat–Sun*) and more comfortably on the **phone** (*💊 tab*: time picker, any combination of weekdays). Both stay in sync.
+- Medications can be managed on the **watch** (*Einstellungen → Medikamente*: times in steps of 1 h / 15 min, days *daily / Mon–Fri / Sat–Sun*) and more comfortably on the **phone** (*Einstellungen → Medikamente*: time picker, any combination of weekdays). Both stay in sync.
 
 ---
 
@@ -471,7 +503,7 @@ All contacts receive the SMS **immediately**, then everyone is called one after 
 | **Ring time** | If nobody answers within *“Klingeldauer”* seconds **from dialling** (default **20 s**), the app hangs up and moves to the next contact. Set this shorter than your contacts' voicemail delay. |
 | **Answered?** | Android gives apps no direct “answered” signal. After the call ends, the app checks the **call log**: a duration greater than zero means the call was answered. |
 | **Answered just as the ring time ended** | If the contact picked up at the very moment the app hung up, the app calls that contact **straight back, without a time limit**. The alarm SMS tells contacts: *“Bricht der Anruf ab, ruft EpiEye sofort wieder an.”* (If the call drops, EpiEye will call again right away.) |
-| **Call detection (phone, Android 13+)** | Optional but recommended: on the status page, *“Anruf-Erkennung” › “Koppeln”* registers the phone app with Android as the **companion app of the watch** (watch device profile). Android then lets it follow ongoing calls (`InCallService`, `MANAGE_ONGOING_CALLS`), so it sees the moment a contact **answers** and **no longer hangs up a conversation** after the ring time (history: *“… hat abgenommen – Gespräch läuft”*). The watch profile always grants a fixed set of permissions (phone, SMS, contacts, calendar, nearby devices, eSIM provisioning, ongoing calls); EpiEye uses only the call-related ones. Calls made by the watch itself over its eSIM are not covered. A voicemail still counts as “answered”. |
+| **Call detection (phone, Android 13+)** | Optional but recommended: on the status page, *“Anruf-Erkennung” › “Anmelden”* (register; called “Koppeln” before v0.9.7) registers the phone app with Android as the **companion app of the watch** (watch device profile). Android then lets it follow ongoing calls (`InCallService`, `MANAGE_ONGOING_CALLS`), so it sees the moment a contact **answers** and **no longer hangs up a conversation** after the ring time (history: *“… hat abgenommen – Gespräch läuft”*). The watch profile always grants a fixed set of permissions (phone, SMS, contacts, calendar, nearby devices, eSIM provisioning, ongoing calls); EpiEye uses only the call-related ones. Calls made by the watch itself over its eSIM are not covered. A voicemail still counts as “answered”.  Watch and phone are already paired via Bluetooth; this extra step only tells Android that EpiEye belongs to that watch. EpiEye offers this once by itself as soon as the watch is connected. It finds the paired watch among the phone's Bluetooth devices (permission *Nearby devices*), so the system dialog only asks “Allow EpiEye to manage <watch>?” and you tap once. If you cancel, the next attempt shows all nearby Bluetooth devices.|
 
 > [!NOTE]
 > A contact's **voicemail** can count as “answered” if it picks up faster than the ring time. Keep the ring time short enough.
@@ -549,6 +581,20 @@ monitoring on/off, suspicion, alarm, location, every SMS (*sent ✓* / *delivere
 
 **Crashes and unexpected stops** are logged too, on the watch and on the phone, without a PC or `adb logcat`. A crash catcher starts first, when the app process starts, even before the first PIN entry. It saves the full error: the cause chain and the EpiEye code lines involved. At the next start the report appears in the history as *“⚠ Absturz …”* (crash). The app also asks Android whether it was stopped in some other way since the last start. That covers freezes (ANR, with the lines where the app hung), crashes in system code, and being stopped by the system for low memory or high battery use while monitoring or an emergency call was running. Those appear as *“⚠ App wurde beendet: …”* (app was stopped). Normal stops are not listed: closing the app, updates and restarts. Please include these lines when you report a bug. Sharing the history from the phone includes them automatically.
 
+### Exporting measurement data (phone)
+
+*Einstellungen → Über EpiEye → Messdaten exportieren → „Von der Uhr holen“* (settings → about → export measurement data → get from watch). The watch packs everything into one ZIP file and sends it to the phone over the Wear OS data layer. No PC or `adb` is needed. **„Teilen“** (share) then offers the file through e-mail, Drive, Quick Share and so on. Every step and every error is shown, and after 2 minutes without an answer from the watch you get an error message.
+
+Contents:
+- `uhr/aufzeichnung/` (one value per second, last 48 h);
+- `uhr/kalib_roh/` (raw data of the last 30 calibration or recording runs);
+- `uhr/aktivitaeten.json` (learning examples);
+- `uhr/einstellungen.json`, `uhr/verlauf.json`, `uhr/info.json` (version, device, arm);
+- `handy/protokoll.txt`, `handy/info.json`.
+
+> [!CAUTION]
+> The file contains **health data** (movement, alarms, history, contact names in the settings). Only send it to people you trust.
+
 ### Grouping
 
 All entries that belong to one incident — **suspicion → alarm → SMS → calls → all-clear** — share a group ID (the start time of the suspicion). The history shows them as **one expandable card**:
@@ -570,7 +616,7 @@ The history is grouped **by day**, newest day and newest entry **at the top** (*
 
 | Screen | What you see |
 |---|---|
-| **Main menu** | `Überwachung starten` / `anzeigen` (start / show monitoring), `Medikamente` (medication), `Protokoll` (history), `Einstellungen` (settings). Warnings appear here too (e.g. missing deep-sleep exemption, no phone and no mobile network, open doses). |
+| **Main menu** | `Überwachung starten` / `anzeigen` (start / show monitoring), `Protokoll` (history), `Einstellungen` (settings; medication is a section there since v85). Warnings appear here too (e.g. missing deep-sleep exemption, no phone and no mobile network, open doses). |
 | **Monitoring** | Current state, live strength and rhythm, stop button. |
 | **Suspicion / alarm** | Large countdown, live values, **“Mir geht's gut”** button. Alarm screens override every other page; the back gesture is disabled during an alarm. |
 | **Emergency running** | Live status of every step (looking for phone, SMS sent/delivered, calling …) and the all-clear button. |
@@ -593,7 +639,7 @@ The phone app has five tabs, shown as an icon bar at the bottom.
 | Tab | Icon | Content |
 |---|---|---|
 | **Status** | ● | Connection to the watch, monitoring state with **start / stop** button, warning if no emergency contacts are set. |
-| **Medication** | 💊 | Medication list with time picker and any combination of weekdays, medication settings, and a *“Jetzt einnehmen”* (take now) card with large buttons when a dose is due. |
+| **Medication** | under ⚙ | Since v85 a section in the settings (*Einstellungen → Medikamente*), no separate tab any more; reminder notifications still open it directly. Medication list with time picker and any combination of weekdays, medication settings, and a *“Jetzt einnehmen”* (take now) card with large buttons when a dose is due. |
 | **Settings** | ⚙ | All watch settings, editable on the phone (see below), plus *Anzeige* (display: language, font size). |
 | **History** | ☰ | The watch's history with grouped cards, filters, a **chart** of the second-by-second measurements, and **Share** / **Copy**. |
 | **Phone** | 📱 | The phone's own emergency log (what the phone did when it ran an emergency call), with **Share**, **Copy** and **Delete**. |
@@ -683,6 +729,10 @@ All settings are stored permanently on the watch and kept in sync with the phone
 | `Stärke ab` (Strength from) | **10** | 1 – 60, step 1 | Minimum **average** movement strength over 5 seconds. **Raise** it if everyday activities trigger false alarms; **lower** it if real seizures are not detected. |
 | `Rhythmus ab` (Rhythm from) | **2.0 Hz** | 0.5 Hz – (max − 0.5), step 0.5 | Slowest back-and-forth movement that counts. Walking (~0.8 Hz) stays below it. |
 | `Rhythmus bis` (Rhythm up to) | **8.0 Hz** | (min + 0.5) – 15 Hz, step 0.5 | Fastest movement that counts. Filters out vibrations and very fast tremor. |
+| `Zuck-Erkennung` (Jerk detection) | **on** | on / off | Second rule for weak, hard single jolts (see [The decision, once per second](#the-decision-once-per-second)). |
+| `Zucken: Stärke ab` (Jerks: strength from) | **4.0** | 1 – 30, step 0.5 | Minimum average strength for the jerk rule. |
+| `Zucken: Rhythmus ab / bis` (Jerks: rhythm) | **1.0 – 3.0 Hz** | 0.5 – 12 Hz, step 0.5 | Rhythm range of the jerk rule. Real jerking slows down to about 1 Hz. |
+| `Zucken: Spitzigkeit ab` (Jerks: peakiness from) | **3.2** | 1.5 – 8, step 0.1 | How peaky the movement must be. Lower = more sensitive, but more everyday movements (clapping) trigger. |
 | `Alarm nach` (Alarm after) | **5 s** | 3 – 60 s, step 1 | How many suspicious seconds **in a row** are needed for an alarm. Higher = fewer false alarms from short movements, but a later alarm. |
 | `Schritte als Filter` (Steps as filter) | **on** | on / off | While the watch counts steps and the rhythm is slow (≤ 3.5 Hz), it is walking — no suspicion. See [Steps as a filter](#steps-as-a-filter). |
 | `Aus Beispielen lernen` (Learn from examples) | **on** | on / off | Compare a suspicion with named examples before raising the alarm. See [Activities & learning](#activities--learning). |
@@ -727,7 +777,7 @@ These values are the **Allgemein** (general) detector, which always runs. Focal 
 | Setting | Default | Range | Explanation |
 |---|---|---|---|
 | `Durchläufe` (Runs) | **3** | 1 – 5 | How often every calibration step is repeated. Each run is measured on its own; the result shows each run and mean ± spread. |
-| `Dauer je Durchlauf` (Duration per run) | **10 s** | 5 – 30 s, step 5 | Recording time of one run. |
+| `Dauer je Durchlauf` (Duration per run) | **10 s** | 5 – 180 s (step 5 up to 30 s, then 15) | Recording time of one run. Long runs (60–180 s) are meant for re-enacting a whole seizure, e.g. from a video. |
 | `Pause dazwischen` (Pause in between) | **8 s** | 3 – 30 s | Time between two runs — e.g. to get up again after a fall onto the bed. The last 3 seconds tick. |
 | `Anfall kalibrieren` / `Sturz kalibrieren` | – | watch or phone | Start the seizure or fall calibration. On the phone, the calibration runs on the watch and is controlled and shown on the phone. |
 
@@ -784,6 +834,7 @@ These values are the **Allgemein** (general) detector, which always runs. Focal 
 | `READ_CALL_LOG` | ✓ | ✓ | Find out whether a call was answered (call duration). |
 | `ANSWER_PHONE_CALLS` | ✓ | ✓ | Hang up after the ring time. |
 | `REQUEST_COMPANION_PROFILE_WATCH`, `MANAGE_ONGOING_CALLS` | – | ✓ | Optional call detection: pair as the watch's companion app to see when a contact answers. |
+| `BLUETOOTH_CONNECT` (“Nearby devices”) | – | ✓ | Find the already paired watch among the phone's Bluetooth devices, so the call-detection dialog shows only your watch instead of a list of addresses. |
 | `ACCESS_FINE_LOCATION` / `COARSE` | ✓ | | Location for the SMS. |
 | `READ_CONTACTS` | ✓ | | Pick emergency contacts from the watch's contacts. (The phone uses Android's contact picker, which needs no permission.) |
 | `HIGH_SAMPLING_RATE_SENSORS` | ✓ | | Sensor at 25 Hz. |
@@ -915,7 +966,7 @@ Connect the phone (USB or wireless debugging), choose run configuration **mobile
 Details and status are tracked in the GitHub issues.
 
 - **Calibrate from the phone**: the phone as remote control and big screen for the calibration (the watch keeps measuring).
-- **Fall followed by a seizure**: make sure shaking after a fall cannot slip through between fall and seizure detection.
+- **Fall followed by a seizure**: built in v55 (seizure detection runs in parallel, lower limit after an impact – see *Fall, then seizure*). Still open: setting the default values from a recorded re-enactment of a fall followed by a seizure.
 - **Native-speaker review** of the translations (especially the alarm SMS in TR, AR, SK).
 - Several call rounds if nobody answers, **heart rate as an additional detection signal** (it is already recorded), more calibration steps (running, stairs, cycling), deriving thresholds automatically from the stored calibration results, a third alert path over Wi-Fi / internet.
 
@@ -988,7 +1039,7 @@ EpiEye runs on the **watch**; the phone app is an optional companion (settings, 
 - **Watch only:** fully usable — everything can be set on the watch, and alarms go out over the watch's own eSIM. If a phone is connected but has no EpiEye, the main menu shows *“Handy-App fehlt (optional)”* (Phone app missing) with *“Am Handy öffnen”* (Open on phone), which opens the GitHub release page in the phone's browser.
 - **Phone only:** if a watch is connected but EpiEye is not installed on it, the phone shows *“Uhr-App fehlt”* (Watch app missing) instead of the status page, with step-by-step instructions, a button to open the GitHub release and *“Erneut prüfen”* (Check again).
 
-**Version:** the watch shows it under the name in the main menu (e.g. *v0.9.0 (1)*), the phone on the status page for both devices (*Version: Handy … · Uhr …*) and warns if they differ. Both devices also show it under *Über EpiEye*. When you share or copy the history from the phone, the first lines contain the app versions and device models of phone and watch — please include them in bug reports.
+**Version:** the watch shows it under the name in the main menu, together with the time this build was installed (e.g. *v0.9.2 (3) · 28.11. 14:05*), the phone on the status page for both devices (*Version: Handy … · Uhr …*) and warns if they differ. Both devices also show it under *Über EpiEye*. When you share or copy the history from the phone, the first lines contain the app versions and device models of phone and watch — please include them in bug reports.
 
 ### Updates
 

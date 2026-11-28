@@ -13,6 +13,8 @@
     <!-- Anruf-Erkennung: als Begleit-App der Uhr (Uhr-Profil) darf die App sehen, wann jemand abnimmt -->
     <uses-permission android:name="android.permission.REQUEST_COMPANION_PROFILE_WATCH" />
     <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
+    <!-- Gekoppelte Uhr finden (Anruf-Erkennung anmelden, ohne Liste mit Bluetooth-Adressen) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
 
     <!-- Damit der Notruf auch läuft, wenn die App nicht geöffnet ist -->
@@ -93,7 +95,26 @@
                     android:pathPrefix="/epiwatch"
                     android:scheme="wear" />
             </intent-filter>
+            <!-- Messdaten-Export: die Uhr öffnet einen Kanal mit der ZIP-Datei -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/epiwatch"
+                    android:scheme="wear" />
+            </intent-filter>
         </service>
+
+        <!-- Exportierte Messdaten teilen (nur der Ordner files/export/) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.dateien"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/dateien" />
+        </provider>
 
         <!-- Anruf-Erkennung: meldet, wann ein Notfallkontakt abnimmt (nur mit Kopplung als Begleit-App der Uhr) -->
         <service

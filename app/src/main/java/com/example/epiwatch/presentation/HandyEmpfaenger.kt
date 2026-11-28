@@ -48,6 +48,9 @@ class HandyEmpfaenger : WearableListenerService() {
             // Am Handy „Verlauf löschen“ bestätigt → hier löschen (schickt den leeren Verlauf zurück)
             Pfade.PROTOKOLL_LEEREN -> hauptThread.post { Protokoll.leeren(app) }
 
+            // Messdaten exportieren (ZIP ans Handy)
+            Pfade.EXPORT -> Export.senden(app, nachricht.sourceNodeId)
+
             // Aktivitäten-Bibliothek
             Pfade.AKTIV -> {
                 val befehl = String(nachricht.data, Charsets.UTF_8)

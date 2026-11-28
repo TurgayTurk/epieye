@@ -115,18 +115,35 @@ class MainActivity : ComponentActivity() {
     private val koppelDialog =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { ergebnis ->
             pruefen()
-            if (ergebnis.resultCode != RESULT_OK)
-                android.widget.Toast.makeText(this, T("Kopplung abgebrochen – Anruf-Erkennung bleibt aus"), android.widget.Toast.LENGTH_LONG).show()
+            if (ergebnis.resultCode != RESULT_OK) {
+                // Beim nächsten Versuch alle Geräte zeigen (falls der Bluetooth-Name anders lautet als der Uhr-Name)
+                koppelAlleZeigen = true
+                android.widget.Toast.makeText(this, T("Anmeldung abgebrochen – Anruf-Erkennung bleibt aus. Beim nächsten „Anmelden“ werden alle Geräte gezeigt."),
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
         }
+    /** Nach einem Abbruch: Kopplungs-Dialog ohne Namensfilter (alle Bluetooth-Geräte). */
+    private var koppelAlleZeigen = false
 
-    private fun anrufErkennungKoppeln() {
-        AnrufErkennung.koppeln(this, { sender ->
+    /** „Geräte in der Nähe“ – damit EpiEye die gekoppelte Uhr direkt findet (ohne Liste mit Adressen). */
+    private val btRecht = registerForActivityResult(ActivityResultContracts.RequestPermission()) { anrufErkennungKoppeln(nachRecht = true) }
+
+    private fun anrufErkennungKoppeln(nachRecht: Boolean = false) {
+        if (Build.VERSION.SDK_INT >= 31 && !nachRecht && !koppelAlleZeigen &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            btRecht.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            return
+        }
+        // Genau die gekoppelte Uhr (Adresse), sonst Name des Wear-OS-Knotens; nach einem Abbruch alle Geräte
+        val name = if (koppelAlleZeigen || !uhrVerbunden) "" else uhren.split(", ").firstOrNull().orEmpty()
+        val adresse = if (koppelAlleZeigen) null else AnrufErkennung.uhrAdresse(this, name)
+        AnrufErkennung.koppeln(this, name, adresse, { sender ->
             koppelDialog.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
         }) { ok, fehler ->
             pruefen()
             android.widget.Toast.makeText(this,
-                if (ok) T("Uhr gekoppelt ✓ – Anruf-Erkennung ist an")
-                else T("Kopplung nicht möglich: {0}", fehler ?: "?"),
+                if (ok) T("Angemeldet ✓ – Anruf-Erkennung ist an")
+                else T("Anmeldung nicht möglich: {0}", fehler ?: "?"),
                 android.widget.Toast.LENGTH_LONG).show()
         }
     }
@@ -157,10 +174,16 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.READ_CALL_LOG)
             add(Manifest.permission.ANSWER_PHONE_CALLS)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            // Geräte in der Nähe: gekoppelte Uhr für die Anruf-Erkennung finden (gleich mit den anderen Rechten)
+            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
         }.toTypedArray()
 
     private val rechteAnfrage =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { pruefen() }
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            pruefen()
+            // Direkt im Anschluss: EpiEye als App der Uhr anmelden (Anruf-Erkennung) – ein Bestätigungs-Dialog
+            if (AnrufErkennung.moeglich() && !AnrufErkennung.gekoppelt(this) && uhrVerbunden) anrufErkennungKoppeln()
+        }
 
     /** Kontakt aus dem Telefonbuch des Handys wählen. */
     private var kontaktErsetzenIndex = -1          // -1 = neuen hinzufügen
@@ -301,8 +324,8 @@ class MainActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Tab(tab == 0, "●", T("Status")) { tab = 0 }
-                                Tab(tab == 4, "💊", T("Medikamente")) { tab = 4 }
-                                Tab(tab == 1, "⚙", T("Einstellungen")) { tab = 1 }
+                                // Medikamente liegen unter Einstellungen (tab 4 = Unterseite, Benachrichtigungen öffnen sie direkt)
+                                Tab(tab == 1 || tab == 4, "⚙", T("Einstellungen")) { tab = 1 }
                                 Tab(tab == 2, "☰", T("Verlauf")) { tab = 2 }
                                 Tab(tab == 3, "📱", T("Handy")) { tab = 3 }
                             }
@@ -477,6 +500,14 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun StatusSeite(modifier: Modifier) {
+        // Anruf-Erkennung: einmal von selbst anbieten, sobald die Uhr verbunden ist (danach nur noch per „Anmelden“)
+        LaunchedEffect(uhrVerbunden, anrufErkennungOk) {
+            val p = getSharedPreferences("anruf", MODE_PRIVATE)
+            if (uhrVerbunden && AnrufErkennung.moeglich() && !anrufErkennungOk && !p.getBoolean("auto_gefragt", false)) {
+                p.edit().putBoolean("auto_gefragt", true).apply()
+                anrufErkennungKoppeln()
+            }
+        }
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -485,6 +516,7 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("EpiEye", style = MaterialTheme.typography.headlineMedium)
+            Text("v" + Sicherheitshinweis.versionLang(this@MainActivity), style = MaterialTheme.typography.labelSmall)
             Text(
                 T("Empfängt Alarme von der Uhr und verschickt SMS und Anrufe über das Handy. Die App muss dafür nicht geöffnet sein."),
                 style = MaterialTheme.typography.bodyMedium
@@ -493,16 +525,16 @@ class MainActivity : ComponentActivity() {
             Zeile(T("Berechtigungen"), rechteOk, T("Erlauben")) { rechteAnfrage.launch(rechte) }
             Zeile(T("Akku-Optimierung aus"), akkuOk, T("Ausschalten")) { akkuOptimierungAus() }
             if (AnrufErkennung.moeglich()) {
-                Zeile(T("Anruf-Erkennung"), anrufErkennungOk, T("Koppeln")) { anrufErkennungKoppeln() }
+                Zeile(T("Anruf-Erkennung"), anrufErkennungOk, T("Anmelden")) { anrufErkennungKoppeln() }
                 if (!anrufErkennungOk) Text(
-                    T("Ohne sie legt das Handy nach der Klingeldauer auf – auch wenn schon jemand spricht. „Koppeln“ meldet EpiEye beim System als Begleit-App deiner Uhr an; Android gibt dabei ein festes Rechte-Paket frei (u. a. Kalender), das EpiEye nicht nutzt."),
+                    T("Ohne sie legt das Handy nach der Klingeldauer auf – auch wenn schon jemand spricht. Uhr und Handy sind schon per Bluetooth verbunden; „Anmelden“ meldet zusätzlich EpiEye bei Android als App deiner Uhr an – nur dann verrät Android, wann ein Anruf angenommen wird. Wähle im Dialog deine Uhr. Android gibt dabei ein festes Rechte-Paket frei (u. a. Kalender), das EpiEye nicht nutzt."),
                     style = MaterialTheme.typography.bodySmall
                 )
             }
             Zeile(T("Uhr: {0}", uhren), uhrVerbunden, null) {}
             val uv = daten?.uhrVersion.orEmpty()
             val hv = Sicherheitshinweis.version(this@MainActivity)
-            Text(T("Version: Handy {0} · Uhr {1}", hv, uv.ifBlank { "?" }), style = MaterialTheme.typography.bodySmall)
+            Text(T("Version: Handy {0} · Uhr {1}", Sicherheitshinweis.versionLang(this@MainActivity), uv.ifBlank { "?" }), style = MaterialTheme.typography.bodySmall)
             if (uv.isNotBlank() && uv != hv) Text(
                 T("⚠ Uhr und Handy haben verschiedene Versionen – bitte beide APKs aus demselben Release installieren."),
                 style = MaterialTheme.typography.bodySmall, color = ORANGE
@@ -777,6 +809,23 @@ class MainActivity : ComponentActivity() {
             Zahl(T("Rhythmus bis"), "%.1f Hz".format(d.hzMax),
                 { aendern(d.copy(hzMax = halb(d.hzMax - 0.5f).coerceAtLeast(d.hzMin + 0.5f))) },
                 { aendern(d.copy(hzMax = halb(d.hzMax + 0.5f).coerceAtMost(15f))) })
+            Schalter(T("Zuck-Erkennung"), d.zucken) { aendern(d.copy(zucken = it)) }
+            Text(T("Echte Anfälle sind oft schwächer als die Grenze oben, bestehen aber aus einzelnen harten Stößen mit Pausen und einem langsamen Rhythmus. Diese Regel erkennt sie – Gehen, Tanzen und Zähneputzen sind gleichmäßiger."),
+                style = MaterialTheme.typography.bodySmall)
+            if (d.zucken) {
+                Zahl(T("Zucken: Stärke ab"), "%.1f".format(d.zuckStaerke),
+                    { aendern(d.copy(zuckStaerke = halb(d.zuckStaerke - 0.5f).coerceAtLeast(1f))) },
+                    { aendern(d.copy(zuckStaerke = halb(d.zuckStaerke + 0.5f).coerceAtMost(30f))) })
+                Zahl(T("Zucken: Rhythmus ab"), "%.1f Hz".format(d.zuckHzMin),
+                    { aendern(d.copy(zuckHzMin = halb(d.zuckHzMin - 0.5f).coerceAtLeast(0.5f))) },
+                    { aendern(d.copy(zuckHzMin = halb(d.zuckHzMin + 0.5f).coerceAtMost(d.zuckHzMax - 0.5f))) })
+                Zahl(T("Zucken: Rhythmus bis"), "%.1f Hz".format(d.zuckHzMax),
+                    { aendern(d.copy(zuckHzMax = halb(d.zuckHzMax - 0.5f).coerceAtLeast(d.zuckHzMin + 0.5f))) },
+                    { aendern(d.copy(zuckHzMax = halb(d.zuckHzMax + 0.5f).coerceAtMost(12f))) })
+                Zahl(T("Zucken: Spitzigkeit ab"), "%.1f".format(d.zuckSpitz),
+                    { aendern(d.copy(zuckSpitz = (Math.round((d.zuckSpitz - 0.1f) * 10f) / 10f).coerceAtLeast(1.5f))) },
+                    { aendern(d.copy(zuckSpitz = (Math.round((d.zuckSpitz + 0.1f) * 10f) / 10f).coerceAtMost(8f))) })
+            }
             Schalter(T("Schritte als Filter"), d.schritte) { aendern(d.copy(schritte = it)) }
             Text(T("Zählt die Uhr gerade Schritte und ist der Rhythmus langsam (bis {0} Hz), ist es Gehen – kein Verdacht.", "3.5"),
                 style = MaterialTheme.typography.bodySmall)
@@ -808,7 +857,8 @@ class MainActivity : ComponentActivity() {
             Text(T("Ein Wert je Sekunde – zum Benennen von Fehlalarmen, Nachtragen verpasster Anfälle und Lernen."),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
-                aendern(d.copy(countdown = 15, staerke = 10f, hzMin = 2f, hzMax = 8f, alarmNach = 5, schritte = true, pulsBestaetigt = true,
+                aendern(d.copy(countdown = 15, staerke = 10f, hzMin = 2f, hzMax = 8f, alarmNach = 5,
+                    zucken = true, zuckStaerke = 4f, zuckHzMin = 1f, zuckHzMax = 3f, zuckSpitz = 3.2f, schritte = true, pulsBestaetigt = true,
                     schritteNachts = true, ansprechTest = true, ansprechSek = 15, stilleDanach = true, stilleSek = 20, nachtVon = 22, nachtBis = 7))
             }) { Text(T("Empfehlung wiederherstellen")) }
 
@@ -892,10 +942,8 @@ class MainActivity : ComponentActivity() {
                 { aendern(d.copy(kalibDurchlaeufe = (d.kalibDurchlaeufe - 1).coerceAtLeast(1))) },
                 { aendern(d.copy(kalibDurchlaeufe = (d.kalibDurchlaeufe + 1).coerceAtMost(5))) })
             Zahl(T("Dauer je Durchlauf"), "${d.kalibDauer} s",
-                { aendern(d.copy(kalibDauer = (d.kalibDauer - 5).coerceAtLeast(5))) },
-                { aendern(d.copy(kalibDauer = (d.kalibDauer + 5).coerceAtMost(30))) })
-            Schalter(T("Kurz kalibrieren"), d.kalibKurz) { aendern(d.copy(kalibKurz = it)) }
-            Text(T("Gehen und Zähneputzen nur, wenn die Aktivitäten-Liste dafür noch zu wenige Beispiele hat."), style = MaterialTheme.typography.bodySmall)
+                { aendern(d.copy(kalibDauer = (d.kalibDauer - if (d.kalibDauer > 30) 15 else 5).coerceAtLeast(5))) },
+                { aendern(d.copy(kalibDauer = (d.kalibDauer + if (d.kalibDauer >= 30) 15 else 5).coerceAtMost(180))) })
             Zahl(T("Pause dazwischen"), "${d.kalibPause} s",
                 { aendern(d.copy(kalibPause = (d.kalibPause - 1).coerceAtLeast(3))) },
                 { aendern(d.copy(kalibPause = (d.kalibPause + 1).coerceAtMost(30))) })
@@ -908,6 +956,26 @@ class MainActivity : ComponentActivity() {
                 Aktion(T("Anfall kalibrieren")) { kalibBefehl("oeffnen|ANFALL") }
                 Aktion(T("Sturz kalibrieren")) { kalibBefehl("oeffnen|STURZ") }
             }
+            // Alltag (kein Anfall): Bewegung aus der Liste wählen oder eigenen Namen anlegen, dann an der Uhr nachstellen
+            var alltagWahl by remember { mutableStateOf(false) }
+            var alltagEigen by remember { mutableStateOf(false) }
+            Row { Aktion(T("Alltag aufnehmen (kein Anfall)")) { alltagWahl = true } }
+            if (alltagWahl) AlertDialog(
+                onDismissRequest = { alltagWahl = false },
+                title = { Text(T("Alltag aufnehmen")) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(T("Bewegung wählen und an der Uhr nachstellen – wird als „kein Anfall“ gelernt."),
+                            style = MaterialTheme.typography.bodySmall)
+                        for (n in aktiv?.namen.orEmpty().filter { it != "Anfall" && it != "Sturz" && it != "Unbenannt" })
+                            TextButton(onClick = { alltagWahl = false; kalibBefehl("aufnehmen|$n") }) { Text(T(n)) }
+                        TextButton(onClick = { alltagWahl = false; alltagEigen = true }) { Text(T("＋ Eigener Name …")) }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { alltagWahl = false }) { Text(T("Abbrechen")) } }
+            )
+            if (alltagEigen) EigenerNameDialog({ alltagEigen = false }) { n -> alltagEigen = false; kalibBefehl("aufnehmen|$n") }
             if (d.kalibAnfall.isNotEmpty()) {
                 Text(
                     T("Letzte Anfall-Kalibrierung ({0}):",
@@ -994,6 +1062,7 @@ class MainActivity : ComponentActivity() {
             // ---------- Über EpiEye ----------
             if (b == "ueber") {
             Ueberschrift(T("Über EpiEye"))
+            Text(T("Version {0}", Sicherheitshinweis.versionLang(this@MainActivity)), fontWeight = FontWeight.Medium)
             Text(T("Kein Medizinprodukt – Grenzen der App, Version und Lizenz."), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { hinweisAnsehen = true }) { Text(T("Sicherheitshinweis und Lizenz")) }
             var updatesAn by remember { mutableStateOf(Updates.an(this@MainActivity)) }
@@ -1010,6 +1079,19 @@ class MainActivity : ComponentActivity() {
                     if (text != null) android.widget.Toast.makeText(this@MainActivity, text, android.widget.Toast.LENGTH_LONG).show()
                 }
             }) { Text(if (sucht) T("Suche …") else T("Jetzt nach Updates suchen")) }
+
+            HorizontalDivider()
+            Text(T("Messdaten exportieren"), fontWeight = FontWeight.Bold)
+            Text(T("Holt Messwerte, Aufnahmen, Lern-Beispiele, Einstellungen und Verlauf von der Uhr als ZIP-Datei – zum Aufheben oder zur Auswertung. Enthält Gesundheitsdaten: nur an Menschen schicken, denen du vertraust."),
+                style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !Export.laeuft, onClick = { Export.anfordern(this@MainActivity) }) {
+                    Text(if (Export.laeuft) T("Läuft …") else T("Von der Uhr holen"))
+                }
+                if (Export.datei != null && !Export.laeuft) Button(onClick = { Export.teilen(this@MainActivity) }) { Text(T("Teilen")) }
+            }
+            if (Export.status.isNotBlank()) Text(Export.status, style = MaterialTheme.typography.bodySmall,
+                color = if (Export.fehler) ORANGE else Color.Unspecified)
             }
 
             Spacer(Modifier.height(24.dp))
@@ -1104,10 +1186,12 @@ class MainActivity : ComponentActivity() {
         var neu by remember { mutableStateOf(false) }
         var entfernen by remember { mutableStateOf<Medikament?>(null) }
 
+        androidx.activity.compose.BackHandler { tab = 1 }
         Column(
             modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            TextButton(onClick = { tab = 1 }) { Text(T("‹ Einstellungen")) }
             Text(T("Medikamente"), style = MaterialTheme.typography.headlineSmall)
 
             // Offene Einnahmen (Erinnerung läuft gerade) – mit großen Knöpfen
@@ -1379,6 +1463,9 @@ class MainActivity : ComponentActivity() {
             if (d.alle) T("alle") else T("bis jemand abnimmt"),
             "${d.countdown} s").joinToString(" · ")) { einstBereich = "alarm" }
         BereichZeile(T("Meine Anfallsarten"), Anfallsarten.kurz(d.anfallsarten), warnung = d.anfallsarten.isEmpty()) { einstBereich = "anfallsarten" }
+        val med = d.medikamente.size
+        BereichZeile(T("Medikamente"),
+            if (med == 0) T("Noch keine Medikamente") else if (med == 1) T("1 Medikament") else T("{0} Medikamente", med)) { tab = 4 }
         BereichZeile(T("Erkennung"), T("Stärke {0} · {1}–{2} Hz · {3} s", "%.0f".format(d.staerke),
             "%.1f".format(d.hzMin), "%.1f".format(d.hzMax), d.alarmNach)) { einstBereich = "erkennung" }
         BereichZeile(T("Puls"),
@@ -1655,7 +1742,7 @@ class MainActivity : ComponentActivity() {
 
     private fun versionKopf(): String {
         val d = daten
-        return "EpiEye – " + T("Handy-App {0} ({1})", Sicherheitshinweis.version(this), Sicherheitshinweis.geraet()) + "\n" +
+        return "EpiEye – " + T("Handy-App {0} ({1})", Sicherheitshinweis.versionLang(this), Sicherheitshinweis.geraet()) + "\n" +
             "EpiEye – " + T("Uhr-App {0} ({1})", d?.uhrVersion?.ifBlank { "?" } ?: "?", d?.uhrGeraet?.ifBlank { "?" } ?: "?") + "\n\n"
     }
 

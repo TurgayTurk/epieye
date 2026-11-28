@@ -49,7 +49,9 @@ private val UNBENANNT = N("Unbenannt")
 private val ORANGE = Color(0xFFEF6C00)
 private val GRUEN = Color(0xFF2E7D32)
 
-data class HBeispiel(val id: Long, val name: String, val art: String, val zeit: Long, val quelle: Char, val werte: List<Double?>, val arm: String = "") {
+data class HBeispiel(val id: Long, val name: String, val art: String, val zeit: Long, val quelle: Char, val werte: List<Double?>, val arm: String = "",
+                    /** Ähnlichkeit zum nächsten Anfall-Beispiel in % (-1 = unbekannt); [anfallNah] = zählt als „wie Anfall“. */
+                    val anfall: Int = -1, val anfallNah: Boolean = false) {
     fun kurz(): String {
         val m = werte.getOrNull(0); val mx = werte.getOrNull(1); val hz = werte.getOrNull(2)
         return "Ø %.1f · Max %.1f · %.1f Hz".format(m ?: 0.0, mx ?: 0.0, hz ?: 0.0)
@@ -72,7 +74,8 @@ data class AktivDaten(
                 val m = e.optJSONArray("m") ?: JSONArray()
                 HBeispiel(e.getLong("id"), e.getString("name"), e.optString("art", "ALLTAG"), e.optLong("zeit"),
                     e.optString("quelle", "F").firstOrNull() ?: 'F',
-                    (0 until m.length()).map { i -> if (m.isNull(i)) null else m.optDouble(i) }, e.optString("arm", ""))
+                    (0 until m.length()).map { i -> if (m.isNull(i)) null else m.optDouble(i) }, e.optString("arm", ""),
+                    e.optInt("anfall", -1), e.optBoolean("anfallNah", false))
             }
             fun strings(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
             val u = o.optJSONArray("unterscheidbar") ?: JSONArray()
@@ -163,6 +166,7 @@ fun EigenerNameDialog(abbrechen: () -> Unit, ok: (String) -> Unit) {
 private fun quelleText(q: Char) = when (q) {
     'K' -> T("Kalibrierung")
     'N' -> T("nachgetragen")
+    'S' -> T("vorinstalliert")
     else -> T("Fehlalarm")
 }
 
@@ -185,7 +189,7 @@ fun AktivitaetenBereich(a: AktivDaten?, aufnehmen: (String) -> Unit, senden: (St
     val gruppen = listOf(ANFALL, STURZ) + alleNamen.filter { it != ANFALL && it != STURZ }
     for (n in gruppen) {
         val l = a.beispiele.filter { it.name == n }
-        if (l.isEmpty() && (n == ANFALL || n == STURZ || n == UNBENANNT)) continue
+        if (l.isEmpty() && (n == STURZ || n == UNBENANNT)) continue   // „Anfall“ immer zeigen (Nachstellen aufnehmen)
         val ok = a.unterscheidbar[n] ?: true
         Row(
             Modifier.fillMaxWidth().clickable { offen = if (offen == n) "" else n }.padding(vertical = 4.dp),
@@ -210,7 +214,7 @@ fun AktivitaetenBereich(a: AktivDaten?, aufnehmen: (String) -> Unit, senden: (St
                 for (b in l.sortedByDescending { it.zeit }) BeispielZeile(b, a.namen, senden)
                 if (n != UNBENANNT && n != STURZ) {
                     OutlinedButton(onClick = { aufnehmen(n) }) {
-                        Text(if (n == ANFALL) T("Zittern aufnehmen (Simulation)") else T("Jetzt aufnehmen"))
+                        Text(if (n == ANFALL) T("Anfall nachstellen (aufnehmen)") else T("Jetzt aufnehmen"))
                     }
                 }
                 if (n in a.namen && n !in STANDARD_NAMEN) {
@@ -241,6 +245,12 @@ private fun BeispielZeile(b: HBeispiel, namen: List<String>, senden: (String) ->
                 when (b.arm) { "L" -> " · " + T("links"); "R" -> " · " + T("rechts"); else -> "" },
                 style = MaterialTheme.typography.bodySmall)
             Text(b.kurz(), style = MaterialTheme.typography.bodySmall)
+            if (b.anfall >= 0) Text(
+                if (b.anfallNah) T("⚠ ähnelt einem Anfall ({0} %) – löst weiter Alarm aus", b.anfall)
+                else T("Anfall-Ähnlichkeit {0} %", b.anfall),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (b.anfallNah) ORANGE else Color.Unspecified
+            )
         }
         Column {
             TextButton(onClick = { menue = true }) { Text(T("Benennen")) }

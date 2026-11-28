@@ -229,6 +229,11 @@ fun KalibAnsicht(modifier: Modifier, k: KalibStatus, d: UhrDaten?, grenzeSetzen:
                     color = if (schritt.soll) ORANGE else GRUEN, fontWeight = FontWeight.Medium
                 )
                 Bildfeld(schritt.bild)
+                if (!k.sturz && !k.aktiv && istAnfallSchritt(schritt.name)) {
+                    OutlinedButton(onClick = { senden("haltung") }) {
+                        Text(if (schritt.bild == Bild.LIEGEN) T("Liegend · antippen: sitzend") else T("Sitzend · antippen: liegend"))
+                    }
+                }
                 Text(T(schritt.name), style = MaterialTheme.typography.headlineSmall)
                 Text(anleitungText(schritt.anleitung), textAlign = TextAlign.Center)
                 Text(T("{0} × {1} s, Pause {2} s – Piepton bei Start und Ende", k.n, k.dauer, k.pause),
@@ -317,7 +322,7 @@ private fun Bildfeld(bild: Bild) {
 @Composable
 private fun AnfallErgebnis(k: KalibStatus, schritte: List<HSchritt>, d: UhrDaten?, grenzeSetzen: (Float) -> Unit, senden: (String) -> Unit) {
     Text(T("Kalibrierung fertig"), style = MaterialTheme.typography.headlineSmall)
-    val weg = ANFALL.filter { s -> schritte.none { it.name == s.name } }
+    val weg = emptyList<HSchritt>()   // seit v84 nur „Anfall nachstellen“ – Alltag kommt aus Bibliothek/Standard
     if (weg.isNotEmpty()) Text(T("Aus der Aktivitäten-Liste übernommen: {0}", weg.joinToString(", ") { T(it.name) }),
         style = MaterialTheme.typography.bodySmall)
     schritte.forEachIndexed { i, s ->

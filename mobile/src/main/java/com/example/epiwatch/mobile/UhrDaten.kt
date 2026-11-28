@@ -79,6 +79,11 @@ data class UhrDaten(
     val stilleDanach: Boolean = true,     // Stille nach zurückgehaltenem Verdacht → Ansprech-Test
     val stilleSek: Int = 20,
     val schritteNachts: Boolean = true,   // Allgemein: Schritt-Filter auch nachts
+    val zucken: Boolean = true,           // Zuck-Regel: schwächer, aber harte Einzelstöße (v88)
+    val zuckStaerke: Float = 4f,
+    val zuckHzMin: Float = 1f,
+    val zuckHzMax: Float = 3f,
+    val zuckSpitz: Float = 3.2f,
     val nachtVon: Int = 22,
     val nachtBis: Int = 7,
     val pauseAbgenommen: Boolean = true,  // Überwachung pausieren, wenn nicht getragen
@@ -172,6 +177,11 @@ data class UhrDaten(
                 stilleDanach = o.optBoolean("stilleDanach", true),
                 stilleSek = o.optInt("stilleSek", 20),
                 schritteNachts = o.optBoolean("schritteNachts", true),
+                zucken = o.optBoolean("zucken", true),
+                zuckStaerke = o.optDouble("zuckStaerke", 4.0).toFloat(),
+                zuckHzMin = o.optDouble("zuckHzMin", 1.0).toFloat(),
+                zuckHzMax = o.optDouble("zuckHzMax", 3.0).toFloat(),
+                zuckSpitz = o.optDouble("zuckSpitz", 3.2).toFloat(),
                 nachtVon = o.optInt("nachtVon", 22),
                 nachtBis = o.optInt("nachtBis", 7),
                 pauseAbgenommen = o.optBoolean("pauseAbgenommen", true),
@@ -243,6 +253,11 @@ data class UhrDaten(
         .put("stilleDanach", stilleDanach)
         .put("stilleSek", stilleSek)
         .put("schritteNachts", schritteNachts)
+        .put("zucken", zucken)
+        .put("zuckStaerke", zuckStaerke.toDouble())
+        .put("zuckHzMin", zuckHzMin.toDouble())
+        .put("zuckHzMax", zuckHzMax.toDouble())
+        .put("zuckSpitz", zuckSpitz.toDouble())
         .put("nachtVon", nachtVon)
         .put("nachtBis", nachtBis)
         .put("pauseAbgenommen", pauseAbgenommen)

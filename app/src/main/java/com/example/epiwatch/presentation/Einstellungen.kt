@@ -47,6 +47,12 @@ class Einstellungen(context: Context) {
         const val STANDARD_STAERKE = 10f         // Ø-Stärke (Gehen ≈ 4, Zittern ≈ 31)
         const val STANDARD_HZ_MIN = 2f           // langsamer = z. B. Gehen (≈ 0,8 Hz)
         const val STANDARD_HZ_MAX = 8f
+        // Zuck-Regel (v88): aus nachgestellten echten Anfällen (Ø 4–7, 1,2–2,2 Hz, Spitzigkeit 2,9–5,4) gegen
+        // Alltag (Gehen/Tanzen/Zähneputzen Spitzigkeit 1,9–3,0) – siehe README „Seizure detection“
+        const val STANDARD_ZUCK_STAERKE = 4f
+        const val STANDARD_ZUCK_HZ_MIN = 1f
+        const val STANDARD_ZUCK_HZ_MAX = 3f
+        const val STANDARD_ZUCK_SPITZ = 3.2f
         const val STANDARD_SMS_WARTEN = 10       // vor dem Anruf höchstens so lange auf SMS-Zustellung warten
         const val STANDARD_KLINGELN = 20         // Sekunden ab Wählen, dann auflegen und nächsten anrufen
         const val STANDARD_ALARM_NACH = 5        // Sekunden Verdacht am Stück bis zum Alarm
@@ -502,6 +508,34 @@ class Einstellungen(context: Context) {
         get() = _alarmNach
         set(wert) { _alarmNach = wert; prefs.edit().putInt("alarm_nach", wert).apply() }
 
+    // ---------- Zuck-Regel: schwächer als die Grenze, aber harte Einzelstöße mit Pausen ----------
+
+    private var _zuckenAn by mutableStateOf(prefs.getBoolean("zucken_an", true))
+    var zuckenAn: Boolean
+        get() = _zuckenAn
+        set(wert) { _zuckenAn = wert; prefs.edit().putBoolean("zucken_an", wert).apply() }
+
+    private var _zuckStaerke by mutableFloatStateOf(prefs.getFloat("zuck_staerke", STANDARD_ZUCK_STAERKE))
+    var zuckStaerke: Float
+        get() = _zuckStaerke
+        set(wert) { _zuckStaerke = wert; prefs.edit().putFloat("zuck_staerke", wert).apply() }
+
+    private var _zuckHzMin by mutableFloatStateOf(prefs.getFloat("zuck_hz_min", STANDARD_ZUCK_HZ_MIN))
+    var zuckHzMin: Float
+        get() = _zuckHzMin
+        set(wert) { _zuckHzMin = wert; prefs.edit().putFloat("zuck_hz_min", wert).apply() }
+
+    private var _zuckHzMax by mutableFloatStateOf(prefs.getFloat("zuck_hz_max", STANDARD_ZUCK_HZ_MAX))
+    var zuckHzMax: Float
+        get() = _zuckHzMax
+        set(wert) { _zuckHzMax = wert; prefs.edit().putFloat("zuck_hz_max", wert).apply() }
+
+    private var _zuckSpitz by mutableFloatStateOf(prefs.getFloat("zuck_spitz", STANDARD_ZUCK_SPITZ))
+    /** Spitzigkeit = Σ stärkster Wert je Sekunde / Σ Ø je Sekunde (letzte 5 s): harte Einzelstöße → hoch. */
+    var zuckSpitz: Float
+        get() = _zuckSpitz
+        set(wert) { _zuckSpitz = wert; prefs.edit().putFloat("zuck_spitz", wert).apply() }
+
     /** Setzt Erkennung und Countdown auf die Empfehlung zurück (Kontakte bleiben). */
     fun erkennungZuruecksetzen() {
         countdownSekunden = STANDARD_COUNTDOWN
@@ -509,6 +543,11 @@ class Einstellungen(context: Context) {
         rhythmusMinHz = STANDARD_HZ_MIN
         rhythmusMaxHz = STANDARD_HZ_MAX
         alarmNachSekunden = STANDARD_ALARM_NACH
+        zuckenAn = true
+        zuckStaerke = STANDARD_ZUCK_STAERKE
+        zuckHzMin = STANDARD_ZUCK_HZ_MIN
+        zuckHzMax = STANDARD_ZUCK_HZ_MAX
+        zuckSpitz = STANDARD_ZUCK_SPITZ
         schritteFiltern = true
         lernenAn = true
         lernenMinBeispiele = STANDARD_LERNEN_MIN
@@ -846,6 +885,11 @@ class Einstellungen(context: Context) {
         .put("stilleDanach", stilleDanach)
         .put("stilleSek", stilleSekunden)
         .put("schritteNachts", schritteNachts)
+        .put("zucken", zuckenAn)
+        .put("zuckStaerke", zuckStaerke.toDouble())
+        .put("zuckHzMin", zuckHzMin.toDouble())
+        .put("zuckHzMax", zuckHzMax.toDouble())
+        .put("zuckSpitz", zuckSpitz.toDouble())
         .put("nachtVon", nachtVon)
         .put("pauseAbgenommen", pauseAbgenommen)
         .put("pauseLaden", pauseLaden)
@@ -908,7 +952,7 @@ class Einstellungen(context: Context) {
         if (o.has("hzMax")) rhythmusMaxHz = o.getDouble("hzMax").toFloat().coerceIn(rhythmusMinHz + 0.5f, 15f)
         if (o.has("alarmNach")) alarmNachSekunden = o.getInt("alarmNach").coerceIn(3, 60)
         if (o.has("kalibDurchlaeufe")) kalibDurchlaeufe = o.getInt("kalibDurchlaeufe").coerceIn(1, 5)
-        if (o.has("kalibDauer")) kalibDauerSekunden = o.getInt("kalibDauer").coerceIn(5, 30)
+        if (o.has("kalibDauer")) kalibDauerSekunden = o.getInt("kalibDauer").coerceIn(5, 180)
         if (o.has("kalibPause")) kalibPauseSekunden = o.getInt("kalibPause").coerceIn(3, 30)
         if (o.has("kalibKurz")) kalibKurz = o.getBoolean("kalibKurz")
         if (o.has("wachHalten")) akkuWachHalten = o.getBoolean("wachHalten")
@@ -934,6 +978,11 @@ class Einstellungen(context: Context) {
         if (o.has("stilleDanach")) stilleDanach = o.getBoolean("stilleDanach")
         if (o.has("stilleSek")) stilleSekunden = o.getInt("stilleSek").coerceIn(10, 60)
         if (o.has("schritteNachts")) schritteNachts = o.getBoolean("schritteNachts")
+        if (o.has("zucken")) zuckenAn = o.getBoolean("zucken")
+        if (o.has("zuckStaerke")) zuckStaerke = o.getDouble("zuckStaerke").toFloat().coerceIn(1f, 30f)
+        if (o.has("zuckHzMin")) zuckHzMin = o.getDouble("zuckHzMin").toFloat().coerceIn(0.5f, 10f)
+        if (o.has("zuckHzMax")) zuckHzMax = o.getDouble("zuckHzMax").toFloat().coerceIn(zuckHzMin + 0.5f, 12f)
+        if (o.has("zuckSpitz")) zuckSpitz = o.getDouble("zuckSpitz").toFloat().coerceIn(1.5f, 8f)
         if (o.has("nachtVon")) nachtVon = o.getInt("nachtVon").coerceIn(0, 23)
         if (o.has("pauseAbgenommen")) pauseAbgenommen = o.getBoolean("pauseAbgenommen")
         if (o.has("pauseLaden")) pauseLaden = o.getBoolean("pauseLaden")
