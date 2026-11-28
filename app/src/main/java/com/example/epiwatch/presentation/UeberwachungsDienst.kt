@@ -627,6 +627,7 @@ class UeberwachungsDienst : Service(), SensorEventListener {
             Waechter.verdachtSekunden = 0
             return
         }
+        puls.takt(Waechter.pausiert.isNotEmpty())
         if (Waechter.zustand == Zustand.OK || Waechter.zustand == Zustand.VERDACHT) {
             fensterPruefen()
             // Bewegung ab halber Grenze (oder laufender Verdacht) → wach bleiben, damit nichts verzögert wird
@@ -647,6 +648,7 @@ class UeberwachungsDienst : Service(), SensorEventListener {
         kurzWach?.acquire(3_000L)
         rohSensor?.let { sensorManager.flush(rohHorcher) }
         puls.abholen()
+        puls.takt(Waechter.pausiert.isNotEmpty())
         // nach dem Abholen entscheiden, ob die Uhr wach bleiben muss (Bewegung, Sturz-Prüfung, Verdacht)
         handler.postDelayed({ akkuAbgleichen() }, 1_500)
     }
@@ -877,7 +879,17 @@ class UeberwachungsDienst : Service(), SensorEventListener {
             }
             val bewertung = if (w.lernen && !pulsBestaetigt && !langsamer && !nachSturzAktiv && aktivesProfil == null &&
                 mittel < w.staerke * NIE_UNTERDRUECKEN_FAKTOR && sek < einstellungen.immerAlarmNachSekunden)
-                aktuelleMerkmale()?.let { Aktivitaeten.bewerten(this, it, einstellungen.lernenMinBeispiele) } else null
+                aktuelleMerkmale()?.let { m ->
+                    // Unregelmäßige Stöße wie beim Anfall → Lernen hält nie zurück (lieber Alarm als schweigen)
+                    if (!m.unregel.isNaN() && m.unregel * 100f >= einstellungen.lernUnregel) {
+                        if ("u$id" !in pulsHinweis) {
+                            pulsHinweis += "u$id"
+                            Protokoll.schreiben(this, T("Unregelmäßige Bewegung ({0}) wie bei einem Anfall – Lernen hält nicht zurück",
+                                "%.2f".format(m.unregel)), Art.VERDACHT)
+                        }
+                        null
+                    } else Aktivitaeten.bewerten(this, m, einstellungen.lernenMinBeispiele)
+                } else null
             if (bewertung == null) {
                 alarmErkenner = id
                 alarmStarten()

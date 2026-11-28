@@ -26,6 +26,7 @@ object Pfade {
     const val EXPORT = "/epiwatch/export"                   // Handy → Uhr: bitte Messdaten schicken
     const val EXPORT_DATEI = "/epiwatch/export_datei"       // Uhr → Handy: Kanal mit der ZIP-Datei
     const val EXPORT_FEHLER = "/epiwatch/export_fehler"     // Uhr → Handy: Fehlertext
+    const val WIEDERHERSTELLEN = "/epiwatch/wiederherstellen" // Handy → Uhr: Sicherung (GZIP-JSON)
 
     // Medikamenten-Erinnerung auch am Handy
     const val MED_ERINNERUNG = "/epiwatch/med_erinnerung"   // Uhr → Handy: Erinnerung zeigen (JSON)

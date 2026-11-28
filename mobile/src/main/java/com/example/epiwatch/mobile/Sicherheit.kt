@@ -75,6 +75,8 @@ object Sicherheitshinweis {
     /** „Bei jedem Start erinnern“ (Standard an). Aus = nur, solange die aktuelle [VERSION] noch nicht bestätigt ist. */
     fun immerZeigen(c: Context): Boolean = prefs(c).getBoolean("immer", true)
     fun immerZeigenSetzen(c: Context, an: Boolean) { prefs(c).edit().putBoolean("immer", an).apply() }
+    /** Wird vom Handy gesetzt: Änderung des Schalters auch an die Uhr schicken. */
+    var beiAenderung: ((Boolean) -> Unit)? = null
 
     /** Muss der Hinweis jetzt (nach einem Start) noch erscheinen? */
     fun faellig(c: Context): Boolean = !gezeigt && (immerZeigen(c) || !bestaetigt(c))
@@ -145,7 +147,7 @@ fun SicherheitshinweisSeite(ansehen: Boolean, fertig: () -> Unit) {
                         Text(T("Bei jedem Start erinnern"))
                         Text(T("Aus = nur noch, wenn sich der Hinweis ändert."), style = MaterialTheme.typography.bodySmall, color = farben.onSurfaceVariant)
                     }
-                    Switch(checked = immer, onCheckedChange = { immer = it; Sicherheitshinweis.immerZeigenSetzen(c, it) })
+                    Switch(checked = immer, onCheckedChange = { immer = it; Sicherheitshinweis.immerZeigenSetzen(c, it); Sicherheitshinweis.beiAenderung?.invoke(it) })
                 }
             }
             HorizontalDivider()

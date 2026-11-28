@@ -51,6 +51,25 @@ class HandyEmpfaenger : WearableListenerService() {
             // Messdaten exportieren (ZIP ans Handy)
             Pfade.EXPORT -> Export.senden(app, nachricht.sourceNodeId)
 
+            // Sicherung vom Handy einspielen (nach Neuinstallation / neues Gerät)
+            Pfade.WIEDERHERSTELLEN -> {
+                val text = try {
+                    java.util.zip.GZIPInputStream(nachricht.data.inputStream()).bufferedReader().use { it.readText() }
+                } catch (e: Exception) { Log.e("EpiEye", "Sicherung nicht lesbar", e); null }
+                hauptThread.post {
+                    try {
+                        val o = org.json.JSONObject(text ?: throw IllegalStateException("leer"))
+                        Einstellungen.holen(app).wiederherstellen(o.getJSONObject("einstellungen"))
+                        o.optJSONObject("aktivitaeten")?.let { if (it.length() > 0) Aktivitaeten.wiederherstellen(app, it) }
+                        Protokoll.schreiben(app, T("Sicherung vom Handy eingespielt (Kontakte, Medikamente, Einstellungen, Kalibrierung, Lern-Beispiele)"), Art.SYSTEM)
+                        Sync.allesSenden(app); Aktivitaeten.senden(app)
+                    } catch (e: Exception) {
+                        Log.e("EpiEye", "Wiederherstellen fehlgeschlagen", e)
+                        Protokoll.schreiben(app, T("Sicherung einspielen fehlgeschlagen: {0}", e.message ?: e.javaClass.simpleName), Art.SYSTEM)
+                    }
+                }
+            }
+
             // Aktivitäten-Bibliothek
             Pfade.AKTIV -> {
                 val befehl = String(nachricht.data, Charsets.UTF_8)

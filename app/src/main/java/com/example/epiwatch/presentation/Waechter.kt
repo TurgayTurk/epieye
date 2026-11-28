@@ -37,7 +37,11 @@ object Waechter {
     /** Überwachung pausiert, weil die Uhr nicht getragen wird oder lädt – Grund, leer = läuft. */
     var pausiert by mutableStateOf("")
 
-    /** Ruhepuls aus „Puls dauerhaft messen“, 0 = unbekannt. */
+    /** Test ohne Puls bis zu dieser Uhrzeit (ms): Puls bestätigt nichts, Lern-Merkmale ohne Puls, kein Puls-Alarm. */
+    @Volatile var pulsTestBis = 0L
+    fun pulsTest(): Boolean = System.currentTimeMillis() < pulsTestBis
+
+    /** Ruhepuls (Kurzmessungen in Ruhe oder „Puls dauerhaft messen“), 0 = unbekannt. */
     var ruhePuls by mutableIntStateOf(0)
 
     /** Welcher Erkenner den Verdacht/Alarm meldet (leer = nur „Allgemein“ aktiv), z. B. „Hyperkinetisch“. */

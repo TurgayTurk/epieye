@@ -65,7 +65,11 @@ class Einstellungen(context: Context) {
         const val STANDARD_NACH_STURZ_PROZENT = 60 // nach einem Aufprall: Stärke-Grenze 60 % der normalen
         const val STANDARD_NACH_STURZ_SEKUNDEN = 60 // so lange nach dem Aufprall
         const val STANDARD_LERNEN_MIN = 3        // Beispiele je Aktivität, bevor sie beim Vergleich zählt
-        const val STANDARD_PULS_ANSTIEG = 30     // bpm über Ruhepuls (Studien: Anstieg ≥ 30 bpm bzw. > 50 %)
+        const val STANDARD_UNREGEL = 42          // ×0,01: ab so unregelmäßiger Bewegung hält Lernen nie zurück (Anfälle 0,43–1,04)
+        const val STANDARD_PULS_ANSTIEG = 30     // Puls-Alarm (fokal mit Bewusstseinsstörung): bpm über Ruhepuls
+        const val STANDARD_PULS_PROZENT = 20     // Puls bestätigt Anfall: % über Ruhepuls oder > 100 bpm (Studien: Anfall-Tachykardie)
+        const val STANDARD_PULS_STICHPROBE = 10  // Ruhepuls: Kurzmessung alle 10 min in Ruhe (spart Akku gegenüber dauerhaft)
+        const val PULS_TEST_MIN = 60             // „Erkennung ohne Puls testen“: so lange, dann automatisch zurück
         const val STANDARD_PULS_ALARM = 20       // Sekunden erhöhter Puls bei kaum Bewegung → Puls-Alarm
         const val STANDARD_PULS_OHNE_SCHRITTE = 5 // Minuten ohne Schritte davor (sonst Anstrengung)
         const val STANDARD_ANSPRECH = 15         // Sekunden „Alles ok?“ bis zum Countdown
@@ -415,6 +419,12 @@ class Einstellungen(context: Context) {
         get() = _lernenMin
         set(wert) { _lernenMin = wert; prefs.edit().putInt("lernen_min", wert).apply() }
 
+    private var _lernUnregel by mutableIntStateOf(prefs.getInt("lern_unregel", STANDARD_UNREGEL))
+    /** Unregelmäßigkeit ×100, ab der das Lernen nie zurückhält (wie beim Anfall: Stöße schwanken stark). */
+    var lernUnregel: Int
+        get() = _lernUnregel
+        set(wert) { _lernUnregel = wert; prefs.edit().putInt("lern_unregel", wert).apply() }
+
     /** Hält der Verdacht so lange an, gibt es immer Alarm – egal, wem die Bewegung ähnelt. */
     private var _immerAlarm by mutableIntStateOf(prefs.getInt("immer_alarm", STANDARD_IMMER_ALARM))
     var immerAlarmNachSekunden: Int
@@ -551,6 +561,7 @@ class Einstellungen(context: Context) {
         schritteFiltern = true
         lernenAn = true
         lernenMinBeispiele = STANDARD_LERNEN_MIN
+        lernUnregel = STANDARD_UNREGEL
         immerAlarmNachSekunden = STANDARD_IMMER_ALARM
         pulsBestaetigt = true
         schritteNachts = true
@@ -610,6 +621,24 @@ class Einstellungen(context: Context) {
     var pulsAnstieg: Int
         get() = _pulsAnstieg
         set(wert) { _pulsAnstieg = wert; prefs.edit().putInt("puls_anstieg", wert).apply() }
+
+    private var _pulsProzent by mutableIntStateOf(prefs.getInt("puls_prozent", STANDARD_PULS_PROZENT))
+    /** „Puls bestätigt Anfall“: so viel Prozent über dem Ruhepuls (oder über 100 bpm) gilt als erhöht. */
+    var pulsProzent: Int
+        get() = _pulsProzent
+        set(wert) { _pulsProzent = wert; prefs.edit().putInt("puls_prozent", wert).apply() }
+
+    private var _pulsStichprobe by mutableIntStateOf(prefs.getInt("puls_stichprobe", STANDARD_PULS_STICHPROBE))
+    /** Ruhepuls per Kurzmessung (ca. 40 s) alle so viele Minuten, wenn die Uhr ruhig ist. 0 = aus. */
+    var pulsStichprobeMin: Int
+        get() = _pulsStichprobe
+        set(wert) { _pulsStichprobe = wert; prefs.edit().putInt("puls_stichprobe", wert).apply() }
+
+    private var _pulsTestBis by mutableStateOf(prefs.getLong("puls_test_bis", 0L).also { Waechter.pulsTestBis = it })
+    /** „Erkennung ohne Puls testen“ bis zu dieser Uhrzeit (ms), 0 = aus. */
+    var pulsTestBis: Long
+        get() = _pulsTestBis
+        set(wert) { _pulsTestBis = wert; Waechter.pulsTestBis = wert; prefs.edit().putLong("puls_test_bis", wert).apply() }
 
     private var _pulsAlarmSek by mutableIntStateOf(prefs.getInt("puls_alarm_sek", STANDARD_PULS_ALARM))
     /** Puls-Alarm: so lange muss der Puls erhöht sein (bei kaum Bewegung). */
@@ -691,6 +720,8 @@ class Einstellungen(context: Context) {
 
     fun pulsZuruecksetzen() {
         pulsAnstieg = STANDARD_PULS_ANSTIEG
+        pulsProzent = STANDARD_PULS_PROZENT
+        pulsStichprobeMin = STANDARD_PULS_STICHPROBE
         pulsAlarmSekunden = STANDARD_PULS_ALARM
         pulsOhneSchritteMinuten = STANDARD_PULS_OHNE_SCHRITTE
     }
@@ -840,6 +871,7 @@ class Einstellungen(context: Context) {
         .put("arm", uhrArm)
         .put("lernen", lernenAn)
         .put("lernenMin", lernenMinBeispiele)
+        .put("lernUnregel", lernUnregel)
         .put("immerAlarm", immerAlarmNachSekunden)
         .put("aufzeichnung", aufzeichnungStunden)
         .put("sturzStufe", sturzStufe)
@@ -871,6 +903,7 @@ class Einstellungen(context: Context) {
         .put("kalibAnfallZeit", kalibAnfallZeit)
         .put("ueberwachung", ueberwachungAn)
         .put("pausiert", pausiertCode)
+        .put("ruhePuls", Waechter.ruhePuls)
         .put("version", appVersion)
         .put("geraet", Sicherheitshinweis.geraet())
         .put("anfallsarten", JSONArray(anfallsarten.sorted()))
@@ -878,6 +911,9 @@ class Einstellungen(context: Context) {
         .put("pulsDauerhaft", pulsDauerhaft)
         .put("pulsBestaetigt", pulsBestaetigt)
         .put("pulsAnstieg", pulsAnstieg)
+        .put("pulsProzent", pulsProzent)
+        .put("pulsStichprobe", pulsStichprobeMin)
+        .put("pulsTestBis", pulsTestBis)
         .put("pulsAlarmSek", pulsAlarmSekunden)
         .put("pulsOhneSchritte", pulsOhneSchritteMinuten)
         .put("ansprechTest", ansprechTest)
@@ -885,6 +921,7 @@ class Einstellungen(context: Context) {
         .put("stilleDanach", stilleDanach)
         .put("stilleSek", stilleSekunden)
         .put("schritteNachts", schritteNachts)
+        .put("hinweisImmer", Sicherheitshinweis.immerZeigen(appKontext))   // Uhr und Handy gleich
         .put("zucken", zuckenAn)
         .put("zuckStaerke", zuckStaerke.toDouble())
         .put("zuckHzMin", zuckHzMin.toDouble())
@@ -899,6 +936,15 @@ class Einstellungen(context: Context) {
         .toString()
 
     /** Vom Handy geänderte Einstellungen übernehmen (Werte werden auf sinnvolle Bereiche begrenzt). */
+    /** Sicherung vom Handy (z. B. nach Neuinstallation): alle Einstellungen + Kalibrier-Ergebnisse. */
+    fun wiederherstellen(o: JSONObject) {
+        uebernehmen(o.toString())
+        o.optJSONArray("kalibAnfall")?.let { if (it.length() > 0) kalibAnfallJson = it.toString() }
+        if (o.has("kalibAnfallZeit")) kalibAnfallZeit = o.getLong("kalibAnfallZeit")
+        if (o.has("sturzAlltag")) sturzAlltagG = o.getDouble("sturzAlltag").toFloat()
+        if (o.has("sturzFall")) sturzFallG = o.getDouble("sturzFall").toFloat()
+    }
+
     fun uebernehmen(json: String) {
         val o = JSONObject(json)
         if (o.has("name")) name = o.getString("name")
@@ -933,6 +979,7 @@ class Einstellungen(context: Context) {
         if (o.has("arm")) uhrArm = o.getString("arm").let { if (it == "L" || it == "R") it else "" }
         if (o.has("lernen")) lernenAn = o.getBoolean("lernen")
         if (o.has("lernenMin")) lernenMinBeispiele = o.getInt("lernenMin").coerceIn(1, 10)
+        if (o.has("lernUnregel")) lernUnregel = o.getInt("lernUnregel").coerceIn(20, 100)
         if (o.has("immerAlarm")) immerAlarmNachSekunden = o.getInt("immerAlarm").coerceIn(10, 120)
         if (o.has("aufzeichnung")) aufzeichnungStunden = o.getInt("aufzeichnung").coerceIn(6, 168)
         if (o.has("sturzStufe")) sturzStufe = o.getInt("sturzStufe").coerceIn(0, 2)
@@ -971,6 +1018,9 @@ class Einstellungen(context: Context) {
         if (o.has("pulsDauerhaft")) pulsDauerhaft = o.getBoolean("pulsDauerhaft")
         if (o.has("pulsBestaetigt")) pulsBestaetigt = o.getBoolean("pulsBestaetigt")
         if (o.has("pulsAnstieg")) pulsAnstieg = o.getInt("pulsAnstieg").coerceIn(10, 60)
+        if (o.has("pulsProzent")) pulsProzent = o.getInt("pulsProzent").coerceIn(10, 50)
+        if (o.has("pulsStichprobe")) pulsStichprobeMin = o.getInt("pulsStichprobe").coerceIn(0, 60)
+        if (o.has("pulsTestBis")) pulsTestBis = o.getLong("pulsTestBis")
         if (o.has("pulsAlarmSek")) pulsAlarmSekunden = o.getInt("pulsAlarmSek").coerceIn(10, 120)
         if (o.has("pulsOhneSchritte")) pulsOhneSchritteMinuten = o.getInt("pulsOhneSchritte").coerceIn(1, 15)
         if (o.has("ansprechTest")) ansprechTest = o.getBoolean("ansprechTest")
@@ -978,6 +1028,7 @@ class Einstellungen(context: Context) {
         if (o.has("stilleDanach")) stilleDanach = o.getBoolean("stilleDanach")
         if (o.has("stilleSek")) stilleSekunden = o.getInt("stilleSek").coerceIn(10, 60)
         if (o.has("schritteNachts")) schritteNachts = o.getBoolean("schritteNachts")
+        if (o.has("hinweisImmer")) Sicherheitshinweis.immerZeigenSetzen(appKontext, o.getBoolean("hinweisImmer"))
         if (o.has("zucken")) zuckenAn = o.getBoolean("zucken")
         if (o.has("zuckStaerke")) zuckStaerke = o.getDouble("zuckStaerke").toFloat().coerceIn(1f, 30f)
         if (o.has("zuckHzMin")) zuckHzMin = o.getDouble("zuckHzMin").toFloat().coerceIn(0.5f, 10f)

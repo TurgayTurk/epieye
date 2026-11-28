@@ -197,14 +197,15 @@ If the watch's step detector counted at least **3 steps in the last 4 seconds** 
 
 Every cancelled alarm can be **named** on the watch (*“Was war es?”* — walking/running, dancing, clapping, brushing teeth, sports, housework, everyday movement/hand gestures, cleaning, gestures of joy, own names, *“It was a seizure”*, *name later on the phone*, *don't save*). The measurements of the 10 seconds before the alarm are stored as an **example** of that activity. Examples also come from calibration (walking, brushing teeth; shaking = seizure simulation), from **recording an activity** (*phone → Settings → Activities & learning → open an activity → Record now*) and from **adding a missed seizure or fall later** on the phone.
 
-When a suspicion would raise an alarm, EpiEye compares it with all examples (strength, peak, rhythm, rhythm spread, steps, orientation change, tilt — nearest neighbours). It holds back the alarm **only** if all of this is true:
+When a suspicion would raise an alarm, EpiEye compares it with all examples (12 values: strength, peak, rhythm, rhythm spread, steps, orientation change, full watch position x/y/z, heart rate above rest, peakiness, irregularity — nearest neighbours; all values, sources and measurements are listed in [forschung/MESSWERTE.md](forschung/MESSWERTE.md)). It holds back the alarm **only** if all of this is true:
 
 - the most similar examples are mostly one everyday activity, with at least `Beispiele mindestens` (3) examples,
 - the most similar example is really close, and no seizure/fall example is anywhere near as close,
 - that activity is not known to be indistinguishable from a seizure (see below),
-- the movement is not very strong (**below 2 × the strength threshold**), and the suspicion has lasted less than `Immer Alarm nach` (**30 s**).
+- the movement is not very strong (**below 2 × the strength threshold**), and the suspicion has lasted less than `Immer Alarm nach` (**30 s**),
+- the movement is not **irregular**: below `Unregelmäßig ab` (**0.42**). Irregularity = how much the strongest jolt varies from second to second. Re-enacted seizures measured 0.43–1.04, clapping/walking/running/brushing teeth 0.11–0.40, dancing up to 0.66. History: *“Unregelmäßige Bewegung (0.71) wie bei einem Anfall – Lernen hält nicht zurück”*.
 
-**Pre-installed examples.** Since v88 the watch starts with 27 examples measured on the author's watch: 9 re-enacted seizures, plus walking, running, dancing, clapping and brushing teeth. They are listed on the phone as *vorinstalliert* (pre-installed) and can be deleted like any other example. Sports, cleaning, housework and everything else is learned per person from named false alarms. Learning also uses a new feature, **peakiness**.
+**Pre-installed examples.** Since v88 the watch starts with 27 examples measured on the author's watch: 9 re-enacted seizures, plus walking, running, dancing, clapping and brushing teeth. They are listed on the phone as *vorinstalliert* (pre-installed) and can be deleted like any other example. Sports, cleaning, housework and everything else is learned per person from named false alarms. Learning also uses a new feature, **peakiness**. Since 0.9.12 they also carry the full watch position, irregularity and a heart-rate value: seizures +20 bpm (study threshold), everyday activities estimated from effort (brushing/clapping +5, walking +20, dancing +40, running +60). Until the watch knows your resting heart rate, it uses 70 bpm. Existing pre-installed examples are updated once; deleted ones stay deleted.
 
 **Recorded examples carry all features.** Every calibration or recording run stores the full set of learning features. That is strength, peak, rhythm and its spread, steps, orientation change and tilt, all computed per second like during monitoring. Heart rate is left out, because a re-enactment does not raise it. Before v83 only strength, peak and rhythm were stored.
 
@@ -344,9 +345,12 @@ From the start of a suspicion until the alarm ends, the watch measures the **hea
 Heart rate is used as a **confirmation, not a condition** — about 30–40 % of seizures do not raise it, and during strong jerking the optical sensor is often inaccurate:
 
 - **Confirmation (all movement detectors):** if the heart rate is ≥ *Anstieg ab* (default **+30 bpm**, from studies: rise ≥ 30 bpm or > 50 %) above the resting heart rate — without a known resting rate: ≥ **100 bpm** — learning never holds the alarm back.
-- **`Puls dauerhaft messen`** (measure continuously, default **off**): the heart-rate sensor runs all the time (batched like the motion sensors). The **resting heart rate** is the median of readings taken while the watch was still and no steps had been counted for *Ohne Schritte seit* minutes (needs about 30 readings). The history notes the sensor's buffer size: with **0**, readings are lost while the watch sleeps. **Battery cost not yet measured.**
-- **Heart-rate alarm** (only with *focal with impaired awareness* chosen and continuous measuring on): heart rate **suddenly** (30–90 s earlier still below half the rise) at least *Anstieg ab* above rest, **hardly any movement**, **no steps** for *Ohne Schritte seit* (default **5 min**, after walking or sport the pulse stays high), for *Puls-Alarm nach* (default **20 s**) → the [responsiveness test](#responsiveness-test--alles-ok) *“Alles ok?”*, without a tap the normal countdown. History: *“❤ Puls-Verdacht: 128 bpm (Ruhepuls 66) seit 20 s …”*, alarm *“ALARM – Countdown … (❤ Puls …)”*.
-- **Learning:** every example also stores the average heart rate above rest (*Puls über Ruhe*, unknown without heart rate or resting rate).
+- **Resting heart rate by short measurements** (*Ruhepuls messen alle*, default **every 10 min**, 0 = off): when the watch is still and no steps were counted for *Ohne Schritte seit*, the heart-rate sensor runs for about **40 s**; the first 10 s are ignored (the sensor settles). The resting rate is the median of these readings over the last hour (at least 10). The green LED is what costs battery, so short measurements are much cheaper than measuring continuously. History: *“❤ Ruhepuls 64 bpm (Kurzmessung)”* (written again when it changes by 5 bpm or more). The phone shows the resting rate too.
+- **Heart rate confirms seizure** (*Bestätigt ab*, default **+20 %**): the pulse counts as raised from **20 % above the resting rate or above 100 bpm** — the usual study definition of ictal tachycardia. In a study with a wrist PPG sensor this was met in about 60 % of focal seizures ([Sensors 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8470979)). The heart rate only ever confirms; it is never a condition for an alarm.
+- **Test without pulse** (*Erkennung ohne Puls testen (1 h)*, watch and phone): when you re-enact a seizure your pulse is normal. For one hour the heart rate confirms nothing, is not stored in learning examples and gives no heart-rate alarm — you test the movement only. Ends by itself after 1 h; start and end are written to the history.
+- **`Puls dauerhaft messen`** (measure continuously, default **off**, only needed for the heart-rate alarm): the heart-rate sensor runs all the time (batched like the motion sensors). The **resting heart rate** is the median of readings taken while the watch was still and no steps had been counted for *Ohne Schritte seit* minutes (needs about 30 readings). The history notes the sensor's buffer size: with **0**, readings are lost while the watch sleeps. **Battery cost not yet measured.**
+- **Heart-rate alarm** (only with *focal with impaired awareness* chosen and continuous measuring on): heart rate **suddenly** (30–90 s earlier still below half the rise) at least *Puls-Alarm ab* (default **+30 bpm**) above rest, **hardly any movement**, **no steps** for *Ohne Schritte seit* (default **5 min**, after walking or sport the pulse stays high), for *Puls-Alarm nach* (default **20 s**) → the [responsiveness test](#responsiveness-test--alles-ok) *“Alles ok?”*, without a tap the normal countdown. History: *“❤ Puls-Verdacht: 128 bpm (Ruhepuls 66) seit 20 s …”*, alarm *“ALARM – Countdown … (❤ Puls …)”*.
+- **Learning:** every example also stores the average heart rate above rest (*Puls über Ruhe*, unknown without heart rate or resting rate). The 9 pre-installed seizure examples carry the study value **+20 bpm** (20 % above a resting rate of about 70–100); real seizures (*Doch ein Anfall*, *Zeitraum hatte ich Anfall*) bring their own measured rise and gradually take over.
 
 ---
 
@@ -585,6 +589,8 @@ monitoring on/off, suspicion, alarm, location, every SMS (*sent ✓* / *delivere
 
 *Einstellungen → Über EpiEye → Messdaten exportieren → „Von der Uhr holen“* (settings → about → export measurement data → get from watch). The watch packs everything into one ZIP file and sends it to the phone over the Wear OS data layer. No PC or `adb` is needed. **„Teilen“** (share) then offers the file through e-mail, Drive, Quick Share and so on. Every step and every error is shown, and after 2 minutes without an answer from the watch you get an error message.
 
+**„Anonym teilen (für die Forschung)“** (share anonymously, for research) makes a second copy without your name, contacts, medications, the phone log and the backup; from the history only monitoring, suspicion and alarm entries stay (no SMS or calls with names). It contains measurements, recordings, learning examples and settings (including your seizure types). It is meant for the EpiEye community on GitHub Discussions, so detection can be improved with real data from many watches. Sharing is always voluntary.
+
 Contents:
 - `uhr/aufzeichnung/` (one value per second, last 48 h);
 - `uhr/kalib_roh/` (raw data of the last 30 calibration or recording runs);
@@ -594,6 +600,23 @@ Contents:
 
 > [!CAUTION]
 > The file contains **health data** (movement, alarms, history, contact names in the settings). Only send it to people you trust.
+
+### Backup and restore (phone)
+
+Contacts, medication, all settings, calibration results, learning examples and seizure profiles survive a reinstall in two ways:
+
+- **Automatically.** At every sync the phone keeps the last watch state that had contacts or medication. If the watch is later empty, for example after reinstalling it, the phone's status page shows *“Uhr ohne Kontakte und Medikamente – neu installiert?”* (watch has no contacts or medication – reinstalled?) with **„Wiederherstellen“** (restore) and *„Nein, neu anfangen“* (no, start fresh). If the phone is reinstalled instead, the watch sends everything back by itself.
+- **As a file.** *Einstellungen → Über EpiEye → Sicherung* (settings → about → backup): **„Als Datei sichern“** (save as file) shares `epieye-sicherung-….json`. **„Aus Datei wiederherstellen“** (restore from file) reads it back after a confirmation. Use this when watch and phone are both reinstalled or for a new device. The file contains your contacts' names and phone numbers.
+
+The history is not part of the backup; it stays in the measurement-data export. On the watch, the restore is noted in the history.
+
+### My data (website)
+
+[epieye.app/daten](https://epieye.app/daten/) opens an export ZIP or a backup JSON **in the browser only**. Nothing is uploaded and no external scripts are loaded; the ZIP is unpacked with the browser's own `DecompressionStream`. The page shows:
+- alarms, suspicions without alarm, falls, emergency calls and false alarms over the period, with a chart per day;
+- every event, with strength and rhythm from 30 s before to 60 s after, the thresholds and the suspicion/alarm phases;
+- the learning library, with the similarity of each everyday activity to the seizure examples;
+- the settings: contacts, medication, detection values and the last calibration.
 
 ### Grouping
 
@@ -737,6 +760,7 @@ All settings are stored permanently on the watch and kept in sync with the phone
 | `Schritte als Filter` (Steps as filter) | **on** | on / off | While the watch counts steps and the rhythm is slow (≤ 3.5 Hz), it is walking — no suspicion. See [Steps as a filter](#steps-as-a-filter). |
 | `Aus Beispielen lernen` (Learn from examples) | **on** | on / off | Compare a suspicion with named examples before raising the alarm. See [Activities & learning](#activities--learning). |
 | `Beispiele mindestens` (Minimum examples) | **3** | 1 – 10 | An activity only counts once it has this many examples. |
+| `Unregelmäßig ab` (Irregular from) | **0.42** | 0.20 – 1.00, step 0.02 | Movement this irregular is never held back by learning (re-enacted seizures 0.43–1.04). |
 | `Immer Alarm nach` (Always alarm after) | **30 s** | 10 – 120 s, step 5 | If the suspicion lasts this long, there is always an alarm, whatever it resembles. |
 | `Puls bestätigt Anfall` (Heart rate confirms seizure) | **on** | on / off | If the heart rate is clearly raised, learning does not hold the alarm back. See [Heart rate](#heart-rate). |
 | `Schritt-Filter auch nachts` (Step filter also at night) | **on** (hyperkinetic: **off**) | on / off | Per detector. Off = between *Nacht von* and *Nacht bis* the steps filter does not apply (thrashing in bed can count as steps). |
@@ -752,8 +776,11 @@ These values are the **Allgemein** (general) detector, which always runs. Focal 
 
 | Setting | Default | Range | Explanation |
 |---|---|---|---|
-| `Puls dauerhaft messen` (Measure continuously) | **off** | on / off | Needed for the resting heart rate and the heart-rate alarm. Costs extra battery (not measured yet). Off: heart rate only during suspicion and alarm. |
-| `Anstieg ab` (Rise from) | **+30 bpm** | 10 – 60, step 5 | Above the resting heart rate the pulse counts as raised. Without a resting rate: from 100 bpm. |
+| `Ruhepuls messen alle` (Measure resting rate every) | **10 min** | 0 (off) – 60 min, step 5 | Short measurement (~40 s) while the watch is still – resting heart rate at little battery cost. |
+| `Bestätigt ab` (Confirms from) | **+20 %** | 10 – 50 %, step 5 | *Puls bestätigt Anfall*: raised from this much above rest or above 100 bpm (study definition of ictal tachycardia). |
+| `Erkennung ohne Puls testen` (Test detection without pulse) | off | 1 h | For re-enacting: heart rate is ignored for one hour. |
+| `Puls dauerhaft messen` (Measure continuously) | **off** | on / off | Only needed for the heart-rate alarm. Costs extra battery (not measured yet). |
+| `Puls-Alarm ab` (Heart-rate alarm from) | **+30 bpm** | 10 – 60, step 5 | Heart-rate alarm: this much above the resting rate. |
 | `Puls-Alarm nach` (Heart-rate alarm after) | **20 s** | 10 – 120 s, step 5 | Only with *focal with impaired awareness*: how long the raised heart rate must last with hardly any movement. |
 | `Ohne Schritte seit` (No steps for) | **5 min** | 1 – 15 min | No heart-rate alarm if steps were counted within this time (exercise). |
 | `Messwerte aufheben` (Keep readings) | **48 h** | 6 – 168 h, step 6 | How long the per-second recording is kept on the watch. |
@@ -911,7 +938,7 @@ Connect the phone (USB or wireless debugging), choose run configuration **mobile
 | `Analyse.kt` | Shared analysis: main axis, variance, rhythm (Hz). Used by calibration and monitoring. |
 | `Sturz.kt` | Fall detection: impact, settle, stillness + position change. |
 | `KalibBild.kt` | Animated pictures for the calibration steps (drawn with Compose Canvas). |
-| `Puls.kt` | Heart rate during suspicion / alarm and optionally continuously: resting heart rate, raised-pulse check, heart-rate alarm. |
+| `Puls.kt` | Heart rate during suspicion / alarm, short resting-rate measurements, optionally continuous: resting heart rate, raised-pulse check, test without pulse, heart-rate alarm. |
 | `Medikamente.kt` | Medication model, reminders (exact alarms), taken / later / missed. |
 | `Klang.kt` | Sounds for reminders and the alarm countdown (generated tones + the watch's alarm sound). |
 | `Speicher.kt` | Device-protected storage, so data is readable before the first PIN entry (Direct Boot). |

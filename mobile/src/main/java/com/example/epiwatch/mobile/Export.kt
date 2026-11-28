@@ -13,6 +13,7 @@ import androidx.core.content.FileProvider
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.Wearable
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -114,6 +115,8 @@ object Export {
                         .put("geraet", Sicherheitshinweis.geraet()).put("zeit", System.currentTimeMillis()).toString(2))
                     NotrufAblauf.protokollVorbereiten(app)
                     text("handy/protokoll.txt", NotrufAblauf.protokoll.toList().joinToString("\n"))
+                    // Dieselbe Sicherung wie „Als Datei sichern“ – die Website zeigt daraus Einstellungen und Lern-Bibliothek
+                    Sicherung.aktuell(app)?.let { text("sicherung.json", it.toString(2)) }
                 }
                 roh.delete()
                 val mb = "%.1f".format(ziel.length() / 1e6)
@@ -129,6 +132,54 @@ object Export {
                 haupt.post { fehlerZeigen(T("Empfang fehlgeschlagen: {0}", e.message ?: e.javaClass.simpleName)) }
             }
         }.start()
+    }
+
+    /**
+     * Anonyme Kopie zum Spenden (Forschung, GitHub Discussions): Messwerte, Aufnahmen, Lern-Beispiele und
+     * Einstellungen – **ohne** Namen, Kontakte, Medikamente, Handy-Protokoll und Sicherung. Vom Verlauf bleiben nur
+     * Überwachung, Verdacht und Alarm (keine SMS/Anrufe mit Namen).
+     */
+    fun anonymTeilen(a: Activity) {
+        val quelle = datei ?: return
+        try {
+            quelle.parentFile?.listFiles()?.filter { it.name.startsWith("epieye-anonym-") }?.forEach { it.delete() }
+            val ziel = File(quelle.parentFile, quelle.name.replace("epieye-messdaten-", "epieye-anonym-"))
+            val behalten = setOf("UEBERWACHUNG", "VERDACHT", "ALARM")
+            ZipOutputStream(ziel.outputStream().buffered()).use { z ->
+                ZipInputStream(quelle.inputStream().buffered()).use { zin ->
+                    while (true) {
+                        val e = zin.nextEntry ?: break
+                        when (e.name) {
+                            "handy/protokoll.txt", "sicherung.json" -> continue
+                            "uhr/einstellungen.json" -> {
+                                val o = JSONObject(zin.readBytes().toString(Charsets.UTF_8))
+                                for (k in listOf("name", "kontakte", "medikamente")) o.remove(k)
+                                z.putNextEntry(ZipEntry(e.name)); z.write(o.toString().toByteArray(Charsets.UTF_8)); z.closeEntry()
+                            }
+                            "uhr/verlauf.json" -> {
+                                val l = JSONArray(zin.readBytes().toString(Charsets.UTF_8))
+                                val neu = JSONArray()
+                                for (i in 0 until l.length()) l.getJSONObject(i).let { if (it.optString("a") in behalten) neu.put(it) }
+                                z.putNextEntry(ZipEntry(e.name)); z.write(neu.toString().toByteArray(Charsets.UTF_8)); z.closeEntry()
+                            }
+                            else -> { z.putNextEntry(ZipEntry(e.name)); zin.copyTo(z); z.closeEntry() }
+                        }
+                    }
+                }
+                z.putNextEntry(ZipEntry("anonym.json"))
+                z.write(JSONObject().put("anonym", true)
+                    .put("entfernt", JSONArray(listOf("name", "kontakte", "medikamente", "handy/protokoll.txt", "sicherung.json", "SMS/Anrufe/Medikamente im Verlauf")))
+                    .toString(2).toByteArray(Charsets.UTF_8))
+                z.closeEntry()
+            }
+            val uri = FileProvider.getUriForFile(a, a.packageName + ".dateien", ziel)
+            a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip")
+                .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, ziel.name)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), T("Anonym teilen")))
+        } catch (e: Exception) {
+            fehler = true
+            status = T("Teilen fehlgeschlagen: {0}", e.message ?: e.javaClass.simpleName)
+        }
     }
 
     /** Fertige Datei über das Teilen-Menü anbieten. */

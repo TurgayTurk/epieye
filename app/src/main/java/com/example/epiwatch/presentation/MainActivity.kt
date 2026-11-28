@@ -1069,8 +1069,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     /** Kurzfassung der Puls-Einstellungen. */
     private fun pulsKurz(): String {
         val e = einstellungen
-        return if (!e.pulsDauerhaft) T("nur bei Verdacht")
-        else T("dauerhaft · Anstieg ab +{0}", e.pulsAnstieg) +
+        return (if (Waechter.pulsTest()) T("Test ohne Puls") + " · " else "") +
+            (if (e.pulsDauerhaft) T("dauerhaft") else if (e.pulsStichprobeMin > 0) T("Ruhepuls alle {0} min", e.pulsStichprobeMin) else T("nur bei Verdacht")) +
+            " · " + T("bestätigt ab +{0} %", e.pulsProzent) +
             (if (Waechter.ruhePuls > 0) " · " + T("Ruhe {0}", Waechter.ruhePuls) else "")
     }
 
@@ -1109,21 +1110,38 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val e = einstellungen
         BasicText(T("Puls"), style = weiss.copy(fontSize = 18.sp))
         Spacer(Modifier.height(6.dp))
-        Schalter(T("Puls dauerhaft messen"), e.pulsDauerhaft) { e.pulsDauerhaft = it }
         BasicText(
-            if (e.pulsDauerhaft) T("Kostet zusätzlich Akku (noch nicht gemessen). Nötig für Ruhepuls und Puls-Alarm.")
-            else T("Aus: Puls nur bei Verdacht und Alarm (für den Verlauf und die Bestätigung, ab 100 bpm)."),
-            style = (if (e.pulsDauerhaft) weiss.copy(color = ORANGE) else grau).copy(fontSize = 10.sp)
-        )
-        if (e.pulsDauerhaft) BasicText(
             if (Waechter.ruhePuls > 0) T("Ruhepuls: {0} bpm", Waechter.ruhePuls) else T("Ruhepuls: wird noch ermittelt (einige Minuten Ruhe)"),
             style = weiss.copy(fontSize = 12.sp)
         )
+        Zahl(T("Ruhepuls messen alle"), if (e.pulsStichprobeMin == 0) T("aus") else "${e.pulsStichprobeMin} min",
+            minus = { e.pulsStichprobeMin = (e.pulsStichprobeMin - 5).coerceAtLeast(0) },
+            plus = { e.pulsStichprobeMin = (e.pulsStichprobeMin + 5).coerceAtMost(60) })
+        BasicText(T("Kurzmessung (ca. 40 s), wenn die Uhr ruhig ist – kostet kaum Akku. Bei Verdacht und Alarm misst die Uhr immer."),
+            style = grau.copy(fontSize = 10.sp))
+        Zahl(T("Bestätigt ab"), "+${e.pulsProzent} %",
+            minus = { e.pulsProzent = (e.pulsProzent - 5).coerceAtLeast(10) },
+            plus = { e.pulsProzent = (e.pulsProzent + 5).coerceAtMost(50) })
+        BasicText(T("„Puls bestätigt Anfall“: Puls so viel über dem Ruhepuls oder über 100 bpm (Studien: Anfall-Tachykardie ab 20 % bzw. 100 bpm)."),
+            style = grau.copy(fontSize = 10.sp))
         Spacer(Modifier.height(4.dp))
-        Zahl(T("Anstieg ab"), "+${e.pulsAnstieg} bpm",
-            minus = { e.pulsAnstieg = (e.pulsAnstieg - 5).coerceAtLeast(10) },
-            plus = { e.pulsAnstieg = (e.pulsAnstieg + 5).coerceAtMost(60) })
-        BasicText(T("Über dem Ruhepuls gilt der Puls als erhöht (Studien: oft ≥ 30 bpm). Ohne Ruhepuls: ab 100 bpm."),
+        Schalter(T("Puls dauerhaft messen"), e.pulsDauerhaft) { e.pulsDauerhaft = it }
+        BasicText(
+            if (e.pulsDauerhaft) T("Kostet zusätzlich Akku (noch nicht gemessen). Nötig für den Puls-Alarm.")
+            else T("Nur für den Puls-Alarm nötig (fokal mit Bewusstseinsstörung)."),
+            style = (if (e.pulsDauerhaft) weiss.copy(color = ORANGE) else grau).copy(fontSize = 10.sp)
+        )
+        Spacer(Modifier.height(4.dp))
+        if (Waechter.pulsTest()) {
+            BasicText(T("Test ohne Puls bis {0}", java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(e.pulsTestBis))),
+                style = weiss.copy(fontSize = 12.sp, color = ORANGE))
+            Knopf(T("Test ohne Puls beenden"), Color.DarkGray) { e.pulsTestBis = 0L; Sync.einstellungenSenden(this@MainActivity) }
+        } else {
+            Knopf(T("Erkennung ohne Puls testen (1 h)"), Color.DarkGray) {
+                e.pulsTestBis = System.currentTimeMillis() + Einstellungen.PULS_TEST_MIN * 60_000L; Sync.einstellungenSenden(this@MainActivity)
+            }
+        }
+        BasicText(T("Zum Nachstellen: Der Puls ist dabei normal – so prüfst du nur die Bewegung. Endet nach 1 h von selbst."),
             style = grau.copy(fontSize = 10.sp))
         Spacer(Modifier.height(6.dp))
         BasicText(T("Puls-Alarm"), style = weiss.copy(fontSize = 14.sp))
@@ -1135,6 +1153,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         )
         if (Anfallsarten.PULS_ART in e.anfallsarten && !e.pulsDauerhaft)
             BasicText(T("⚠ Braucht „Puls dauerhaft messen“."), style = weiss.copy(fontSize = 11.sp, color = ORANGE))
+        Zahl(T("Puls-Alarm ab"), "+${e.pulsAnstieg} bpm",
+            minus = { e.pulsAnstieg = (e.pulsAnstieg - 5).coerceAtLeast(10) },
+            plus = { e.pulsAnstieg = (e.pulsAnstieg + 5).coerceAtMost(60) })
         Zahl(T("Puls-Alarm nach"), "${e.pulsAlarmSekunden} s",
             minus = { e.pulsAlarmSekunden = (e.pulsAlarmSekunden - 5).coerceAtLeast(10) },
             plus = { e.pulsAlarmSekunden = (e.pulsAlarmSekunden + 5).coerceAtMost(120) })
@@ -1374,6 +1395,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         Schalter(T("Bei jedem Start erinnern"), immer) {
             immer = it
             Sicherheitshinweis.immerZeigenSetzen(this@MainActivity, it)
+            Sync.einstellungenSenden(this@MainActivity)   // auch am Handy übernehmen
         }
         BasicText(T("Aus = nur noch, wenn sich der Hinweis ändert."), style = grau.copy(fontSize = 10.sp))
         Ueberschrift(T("Lizenz"))
@@ -1675,6 +1697,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             Zahl(T("Beispiele mindestens"), "${e.lernenMinBeispiele}",
                 minus = { e.lernenMinBeispiele = (e.lernenMinBeispiele - 1).coerceAtLeast(1) },
                 plus = { e.lernenMinBeispiele = (e.lernenMinBeispiele + 1).coerceAtMost(10) })
+            Zahl(T("Unregelmäßig ab"), "%.2f".format(e.lernUnregel / 100f),
+                minus = { e.lernUnregel = (e.lernUnregel - 2).coerceAtLeast(20) },
+                plus = { e.lernUnregel = (e.lernUnregel + 2).coerceAtMost(100) })
+            BasicText(T("So unregelmäßige Bewegung (Stöße schwanken stark wie beim Anfall) hält das Lernen nie zurück. Gemessen: Anfälle 0,43–1,04, Klatschen/Gehen/Putzen unter 0,40."),
+                style = grau.copy(fontSize = 10.sp))
             Zahl(T("Immer Alarm nach"), "${e.immerAlarmNachSekunden} s",
                 minus = { e.immerAlarmNachSekunden = (e.immerAlarmNachSekunden - 5).coerceAtLeast(10) },
                 plus = { e.immerAlarmNachSekunden = (e.immerAlarmNachSekunden + 5).coerceAtMost(120) })

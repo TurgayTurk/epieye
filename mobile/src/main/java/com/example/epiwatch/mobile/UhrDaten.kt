@@ -43,6 +43,7 @@ data class UhrDaten(
     val arm: String = "",                  // Uhr am Arm: "L", "R", "" (nur Information)
     val lernen: Boolean = true,            // aus benannten Beispielen lernen
     val lernenMin: Int = 3,
+    val lernUnregel: Int = 42,          // ×0,01: ab so unregelmäßig hält Lernen nie zurück
     val immerAlarm: Int = 30,
     val aufzeichnung: Int = 48,            // Stunden Messwerte je Sekunde auf der Uhr
     val sturzStufe: Int = 1,          // 0 Niedrig, 1 Mittel, 2 Hoch
@@ -71,7 +72,11 @@ data class UhrDaten(
     val erkenner: Map<String, ErkennerWerte> = Anfallsarten.MIT_ERKENNER.associateWith { Anfallsarten.standard(it) },
     val pulsDauerhaft: Boolean = false,   // Puls ständig messen (Ruhepuls, Puls-Alarm)
     val pulsBestaetigt: Boolean = true,   // Allgemein: Pulsanstieg bestätigt Anfall
-    val pulsAnstieg: Int = 30,            // bpm über Ruhepuls
+    val pulsAnstieg: Int = 30,            // Puls-Alarm: bpm über Ruhepuls
+    val pulsProzent: Int = 20,            // Puls bestätigt Anfall: % über Ruhepuls (oder > 100 bpm)
+    val pulsStichprobe: Int = 10,         // Ruhepuls-Kurzmessung alle … min, 0 = aus
+    val pulsTestBis: Long = 0L,           // Test ohne Puls bis (ms)
+    val ruhePuls: Int = 0,                // nur Anzeige: Ruhepuls der Uhr, 0 = unbekannt
     val pulsAlarmSek: Int = 20,           // Puls-Alarm nach (s)
     val pulsOhneSchritte: Int = 5,        // Minuten ohne Schritte davor
     val ansprechTest: Boolean = true,     // „Alles ok?“ vor Puls-Alarm / Stille danach
@@ -80,6 +85,7 @@ data class UhrDaten(
     val stilleSek: Int = 20,
     val schritteNachts: Boolean = true,   // Allgemein: Schritt-Filter auch nachts
     val zucken: Boolean = true,           // Zuck-Regel: schwächer, aber harte Einzelstöße (v88)
+    val hinweisImmer: Boolean = true,     // Sicherheitshinweis bei jedem Start (Uhr und Handy gleich)
     val zuckStaerke: Float = 4f,
     val zuckHzMin: Float = 1f,
     val zuckHzMax: Float = 3f,
@@ -135,6 +141,7 @@ data class UhrDaten(
                 arm = o.optString("arm", ""),
                 lernen = o.optBoolean("lernen", true),
                 lernenMin = o.optInt("lernenMin", 3),
+                lernUnregel = o.optInt("lernUnregel", 42),
                 immerAlarm = o.optInt("immerAlarm", 30),
                 aufzeichnung = o.optInt("aufzeichnung", 48),
                 sturzStufe = o.optInt("sturzStufe", 1).coerceIn(0, 2),
@@ -170,6 +177,10 @@ data class UhrDaten(
                 pulsDauerhaft = o.optBoolean("pulsDauerhaft", false),
                 pulsBestaetigt = o.optBoolean("pulsBestaetigt", true),
                 pulsAnstieg = o.optInt("pulsAnstieg", 30),
+                pulsProzent = o.optInt("pulsProzent", 20),
+                pulsStichprobe = o.optInt("pulsStichprobe", 10),
+                pulsTestBis = o.optLong("pulsTestBis", 0L),
+                ruhePuls = o.optInt("ruhePuls", 0),
                 pulsAlarmSek = o.optInt("pulsAlarmSek", 20),
                 pulsOhneSchritte = o.optInt("pulsOhneSchritte", 5),
                 ansprechTest = o.optBoolean("ansprechTest", true),
@@ -178,6 +189,7 @@ data class UhrDaten(
                 stilleSek = o.optInt("stilleSek", 20),
                 schritteNachts = o.optBoolean("schritteNachts", true),
                 zucken = o.optBoolean("zucken", true),
+                hinweisImmer = o.optBoolean("hinweisImmer", true),
                 zuckStaerke = o.optDouble("zuckStaerke", 4.0).toFloat(),
                 zuckHzMin = o.optDouble("zuckHzMin", 1.0).toFloat(),
                 zuckHzMax = o.optDouble("zuckHzMax", 3.0).toFloat(),
@@ -226,6 +238,7 @@ data class UhrDaten(
         .put("arm", arm)
         .put("lernen", lernen)
         .put("lernenMin", lernenMin)
+        .put("lernUnregel", lernUnregel)
         .put("immerAlarm", immerAlarm)
         .put("aufzeichnung", aufzeichnung)
         .put("sturzStufe", sturzStufe)
@@ -246,6 +259,9 @@ data class UhrDaten(
         .put("pulsDauerhaft", pulsDauerhaft)
         .put("pulsBestaetigt", pulsBestaetigt)
         .put("pulsAnstieg", pulsAnstieg)
+        .put("pulsProzent", pulsProzent)
+        .put("pulsStichprobe", pulsStichprobe)
+        .put("pulsTestBis", pulsTestBis)
         .put("pulsAlarmSek", pulsAlarmSek)
         .put("pulsOhneSchritte", pulsOhneSchritte)
         .put("ansprechTest", ansprechTest)
@@ -254,6 +270,7 @@ data class UhrDaten(
         .put("stilleSek", stilleSek)
         .put("schritteNachts", schritteNachts)
         .put("zucken", zucken)
+        .put("hinweisImmer", hinweisImmer)
         .put("zuckStaerke", zuckStaerke.toDouble())
         .put("zuckHzMin", zuckHzMin.toDouble())
         .put("zuckHzMax", zuckHzMax.toDouble())

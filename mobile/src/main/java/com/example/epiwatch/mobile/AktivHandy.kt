@@ -54,7 +54,10 @@ data class HBeispiel(val id: Long, val name: String, val art: String, val zeit: 
                     val anfall: Int = -1, val anfallNah: Boolean = false) {
     fun kurz(): String {
         val m = werte.getOrNull(0); val mx = werte.getOrNull(1); val hz = werte.getOrNull(2)
-        return "Ø %.1f · Max %.1f · %.1f Hz".format(m ?: 0.0, mx ?: 0.0, hz ?: 0.0)
+        val puls = werte.getOrNull(7)?.let { " · ❤ %+.0f bpm".format(it) } ?: ""
+        val spitz = werte.getOrNull(8)?.let { " · " + T("Spitzigkeit {0}", "%.1f".format(it)) } ?: ""
+        val unr = werte.getOrNull(11)?.let { " · " + T("Unregelmäßig {0}", "%.2f".format(it)) } ?: ""
+        return "Ø %.1f · Max %.1f · %.1f Hz".format(m ?: 0.0, mx ?: 0.0, hz ?: 0.0) + spitz + unr + puls
     }
 }
 

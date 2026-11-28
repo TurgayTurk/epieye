@@ -125,6 +125,42 @@ class MainActivity : ComponentActivity() {
     /** Nach einem Abbruch: Kopplungs-Dialog ohne Namensfilter (alle Bluetooth-Geräte). */
     private var koppelAlleZeigen = false
 
+    /** Sicherung aus einer Datei: erst prüfen und bestätigen lassen. */
+    private var sicherungPruefen by mutableStateOf<org.json.JSONObject?>(null)
+    private val sicherungWaehlen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) try { sicherungPruefen = Sicherung.ausDatei(this, uri) }
+        catch (e: Exception) { meldung(e.message ?: e.javaClass.simpleName) }
+    }
+
+    init { Sicherheitshinweis.beiAenderung = { an -> daten?.let { aendern(it.copy(hinweisImmer = an)) } } }
+
+    private fun meldung(text: String) = android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+
+    private fun sicherungEinspielen(s: org.json.JSONObject) {
+        Sicherung.wiederherstellen(this, s) { fehler ->
+            meldung(if (fehler == null) T("An die Uhr geschickt – Kontakte und Medikamente erscheinen gleich")
+                else T("Wiederherstellen fehlgeschlagen: {0}", fehler))
+        }
+    }
+
+    /** Statusseite: Uhr ist leer, aber es gibt eine gemerkte Sicherung → Wiederherstellen anbieten. */
+    @Composable
+    private fun WiederherstellenKarte() {
+        val zeit = Sicherung.angebotZeit(this, daten) ?: return
+        val s = Sicherung.gemerkt(this) ?: return
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(T("Uhr ohne Kontakte und Medikamente – neu installiert?"), fontWeight = FontWeight.Bold, color = ORANGE)
+                Text(T("Sicherung vom {0} wiederherstellen: {1}, dazu Einstellungen, Kalibrierung und Anfall-Profile.",
+                    Sicherung.datum(zeit), Sicherung.inhalt(s)), style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { sicherungEinspielen(s) }) { Text(T("Wiederherstellen")) }
+                    TextButton(onClick = { Sicherung.ablehnen(this@MainActivity) }) { Text(T("Nein, neu anfangen")) }
+                }
+            }
+        }
+    }
+
     /** „Geräte in der Nähe“ – damit EpiEye die gekoppelte Uhr direkt findet (ohne Liste mit Adressen). */
     private val btRecht = registerForActivityResult(ActivityResultContracts.RequestPermission()) { anrufErkennungKoppeln(nachRecht = true) }
 
@@ -401,17 +437,19 @@ class MainActivity : ComponentActivity() {
         } ?: return
         when (item.uri.path) {
             Pfade.EINSTELLUNGEN -> {
+                Sicherung.merkenEinstellungen(this, json)   // letzter Stand mit Kontakten/Medikamenten = Sicherung
                 // Während man am Handy gerade tippt, nicht mit dem älteren Stand der Uhr überschreiben
                 if (System.currentTimeMillis() - zuletztGeaendert > 3000) {
                     try {
                         daten = UhrDaten.ausJson(json)
+                        daten?.let { Sicherheitshinweis.immerZeigenSetzen(this, it.hinweisImmer) }   // Schalter wie auf der Uhr
                         daten?.let { I18n.merken(this, it.sprache) }   // Sprache kommt von der Uhr
                     } catch (_: Exception) {}
                 }
                 letzterAbgleich = System.currentTimeMillis()
             }
             Pfade.PROTOKOLL -> try { protokoll = protokollAusJson(json) } catch (_: Exception) {}
-            Pfade.AKTIVITAETEN -> try { aktiv = AktivDaten.ausJson(json) } catch (_: Exception) {}
+            Pfade.AKTIVITAETEN -> { Sicherung.merkenAktiv(this, json); try { aktiv = AktivDaten.ausJson(json) } catch (_: Exception) {} }
         }
     }
 
@@ -540,6 +578,7 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodySmall, color = ORANGE
             )
             UpdateKarte(uv)
+            WiederherstellenKarte()
 
             HorizontalDivider()
 
@@ -872,6 +911,11 @@ class MainActivity : ComponentActivity() {
                 Zahl(T("Beispiele mindestens"), "${d.lernenMin}",
                     { aendern(d.copy(lernenMin = (d.lernenMin - 1).coerceAtLeast(1))) },
                     { aendern(d.copy(lernenMin = (d.lernenMin + 1).coerceAtMost(10))) })
+                Zahl(T("Unregelmäßig ab"), "%.2f".format(d.lernUnregel / 100f),
+                    { aendern(d.copy(lernUnregel = (d.lernUnregel - 2).coerceAtLeast(20))) },
+                    { aendern(d.copy(lernUnregel = (d.lernUnregel + 2).coerceAtMost(100))) })
+                Text(T("So unregelmäßige Bewegung (Stöße schwanken stark wie beim Anfall) hält das Lernen nie zurück. Gemessen: Anfälle 0,43–1,04, Klatschen/Gehen/Putzen unter 0,40."),
+                    style = MaterialTheme.typography.bodySmall)
                 Zahl(T("Immer Alarm nach"), "${d.immerAlarm} s",
                     { aendern(d.copy(immerAlarm = (d.immerAlarm - 5).coerceAtLeast(10))) },
                     { aendern(d.copy(immerAlarm = (d.immerAlarm + 5).coerceAtMost(120))) })
@@ -1090,8 +1134,36 @@ class MainActivity : ComponentActivity() {
                 }
                 if (Export.datei != null && !Export.laeuft) Button(onClick = { Export.teilen(this@MainActivity) }) { Text(T("Teilen")) }
             }
+            if (Export.datei != null && !Export.laeuft) {
+                OutlinedButton(onClick = { Export.anonymTeilen(this@MainActivity) }) { Text(T("Anonym teilen (für die Forschung)")) }
+                Text(T("Ohne Namen, Kontakte, Medikamente, SMS und Anrufe – nur Messwerte, Lern-Beispiele und Einstellungen. Zum Hochladen in die EpiEye-Community (GitHub Discussions), damit die Erkennung für alle besser wird."),
+                    style = MaterialTheme.typography.bodySmall)
+            }
             if (Export.status.isNotBlank()) Text(Export.status, style = MaterialTheme.typography.bodySmall,
                 color = if (Export.fehler) ORANGE else Color.Unspecified)
+
+            HorizontalDivider()
+            Text(T("Sicherung"), fontWeight = FontWeight.Bold)
+            Text(T("Kontakte, Medikamente, Einstellungen, Kalibrierung und Lern-Beispiele als Datei – für ein neues Gerät oder wenn Uhr und Handy neu installiert werden. Wird nur die Uhr neu installiert, bietet die Statusseite das Wiederherstellen von selbst an. Die Datei enthält Namen und Telefonnummern deiner Kontakte."),
+                style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { Sicherung.teilen(this@MainActivity)?.let { meldung(T("Sicherung fehlgeschlagen: {0}", it)) } }) {
+                    Text(T("Als Datei sichern"))
+                }
+                OutlinedButton(onClick = { sicherungWaehlen.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
+                    Text(T("Aus Datei wiederherstellen"))
+                }
+            }
+            sicherungPruefen?.let { s ->
+                AlertDialog(
+                    onDismissRequest = { sicherungPruefen = null },
+                    title = { Text(T("Sicherung wiederherstellen?")) },
+                    text = { Text(T("Sicherung vom {0}: {1}. Die Einstellungen auf der Uhr werden ersetzt.",
+                        Sicherung.datum(s.optLong("zeit")), Sicherung.inhalt(s))) },
+                    confirmButton = { TextButton(onClick = { sicherungPruefen = null; sicherungEinspielen(s) }) { Text(T("Wiederherstellen")) } },
+                    dismissButton = { TextButton(onClick = { sicherungPruefen = null }) { Text(T("Abbrechen")) } }
+                )
+            }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -1418,17 +1490,34 @@ class MainActivity : ComponentActivity() {
     /** Puls: dauerhaft messen, Anstieg, Puls-Alarm (fokal mit Bewusstseinsstörung). */
     @Composable
     private fun PulsBereich(d: UhrDaten, aendern: (UhrDaten) -> Unit) {
+        Text(if (d.ruhePuls > 0) T("Ruhepuls: {0} bpm", d.ruhePuls) else T("Ruhepuls: wird noch ermittelt (einige Minuten Ruhe)"))
+        Zahl(T("Ruhepuls messen alle"), if (d.pulsStichprobe == 0) T("aus") else "${d.pulsStichprobe} min",
+            { aendern(d.copy(pulsStichprobe = (d.pulsStichprobe - 5).coerceAtLeast(0))) },
+            { aendern(d.copy(pulsStichprobe = (d.pulsStichprobe + 5).coerceAtMost(60))) })
+        Text(T("Kurzmessung (ca. 40 s), wenn die Uhr ruhig ist – kostet kaum Akku. Bei Verdacht und Alarm misst die Uhr immer."),
+            style = MaterialTheme.typography.bodySmall)
+        Zahl(T("Bestätigt ab"), "+${d.pulsProzent} %",
+            { aendern(d.copy(pulsProzent = (d.pulsProzent - 5).coerceAtLeast(10))) },
+            { aendern(d.copy(pulsProzent = (d.pulsProzent + 5).coerceAtMost(50))) })
+        Text(T("„Puls bestätigt Anfall“: Puls so viel über dem Ruhepuls oder über 100 bpm (Studien: Anfall-Tachykardie ab 20 % bzw. 100 bpm)."),
+            style = MaterialTheme.typography.bodySmall)
         Schalter(T("Puls dauerhaft messen"), d.pulsDauerhaft) { aendern(d.copy(pulsDauerhaft = it)) }
         Text(
-            if (d.pulsDauerhaft) T("Kostet zusätzlich Akku (noch nicht gemessen). Nötig für Ruhepuls und Puls-Alarm.")
-            else T("Aus: Puls nur bei Verdacht und Alarm (für den Verlauf und die Bestätigung, ab 100 bpm)."),
+            if (d.pulsDauerhaft) T("Kostet zusätzlich Akku (noch nicht gemessen). Nötig für den Puls-Alarm.")
+            else T("Nur für den Puls-Alarm nötig (fokal mit Bewusstseinsstörung)."),
             style = MaterialTheme.typography.bodySmall,
             color = if (d.pulsDauerhaft) ORANGE else Color.Unspecified
         )
-        Zahl(T("Anstieg ab"), "+${d.pulsAnstieg} bpm",
-            { aendern(d.copy(pulsAnstieg = (d.pulsAnstieg - 5).coerceAtLeast(10))) },
-            { aendern(d.copy(pulsAnstieg = (d.pulsAnstieg + 5).coerceAtMost(60))) })
-        Text(T("Über dem Ruhepuls gilt der Puls als erhöht (Studien: oft ≥ 30 bpm). Ohne Ruhepuls: ab 100 bpm."),
+        val test = System.currentTimeMillis() < d.pulsTestBis
+        if (test) {
+            Text(T("Test ohne Puls bis {0}", java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(d.pulsTestBis))), color = ORANGE)
+            OutlinedButton(onClick = { aendern(d.copy(pulsTestBis = 0L)) }) { Text(T("Test ohne Puls beenden")) }
+        } else {
+            OutlinedButton(onClick = { aendern(d.copy(pulsTestBis = System.currentTimeMillis() + 3_600_000L)) }) {
+                Text(T("Erkennung ohne Puls testen (1 h)"))
+            }
+        }
+        Text(T("Zum Nachstellen: Der Puls ist dabei normal – so prüfst du nur die Bewegung. Endet nach 1 h von selbst."),
             style = MaterialTheme.typography.bodySmall)
         Gruppe(T("Puls-Alarm"))
         val fb = Anfallsarten.PULS_ART in d.anfallsarten
@@ -1438,6 +1527,9 @@ class MainActivity : ComponentActivity() {
             style = MaterialTheme.typography.bodySmall
         )
         if (fb && !d.pulsDauerhaft) Text(T("⚠ Braucht „Puls dauerhaft messen“."), color = ORANGE)
+        Zahl(T("Puls-Alarm ab"), "+${d.pulsAnstieg} bpm",
+            { aendern(d.copy(pulsAnstieg = (d.pulsAnstieg - 5).coerceAtLeast(10))) },
+            { aendern(d.copy(pulsAnstieg = (d.pulsAnstieg + 5).coerceAtMost(60))) })
         Zahl(T("Puls-Alarm nach"), "${d.pulsAlarmSek} s",
             { aendern(d.copy(pulsAlarmSek = (d.pulsAlarmSek - 5).coerceAtLeast(10))) },
             { aendern(d.copy(pulsAlarmSek = (d.pulsAlarmSek + 5).coerceAtMost(120))) })
@@ -1446,7 +1538,7 @@ class MainActivity : ComponentActivity() {
             { aendern(d.copy(pulsOhneSchritte = (d.pulsOhneSchritte + 1).coerceAtMost(15))) })
         Text(T("Nach Gehen oder Sport bleibt der Puls eine Weile hoch – so lange gibt es keinen Puls-Alarm."),
             style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { aendern(d.copy(pulsAnstieg = 30, pulsAlarmSek = 20, pulsOhneSchritte = 5)) }) {
+        OutlinedButton(onClick = { aendern(d.copy(pulsAnstieg = 30, pulsProzent = 20, pulsStichprobe = 10, pulsAlarmSek = 20, pulsOhneSchritte = 5)) }) {
             Text(T("Empfehlung wiederherstellen"))
         }
     }
@@ -1469,7 +1561,10 @@ class MainActivity : ComponentActivity() {
         BereichZeile(T("Erkennung"), T("Stärke {0} · {1}–{2} Hz · {3} s", "%.0f".format(d.staerke),
             "%.1f".format(d.hzMin), "%.1f".format(d.hzMax), d.alarmNach)) { einstBereich = "erkennung" }
         BereichZeile(T("Puls"),
-            if (!d.pulsDauerhaft) T("nur bei Verdacht") else T("dauerhaft · Anstieg ab +{0}", d.pulsAnstieg)) { einstBereich = "puls" }
+            (if (System.currentTimeMillis() < d.pulsTestBis) T("Test ohne Puls") + " · " else "") +
+                (if (d.pulsDauerhaft) T("dauerhaft") else if (d.pulsStichprobe > 0) T("Ruhepuls alle {0} min", d.pulsStichprobe) else T("nur bei Verdacht")) +
+                " · " + T("bestätigt ab +{0} %", d.pulsProzent),
+            warnung = System.currentTimeMillis() < d.pulsTestBis) { einstBereich = "puls" }
         BereichZeile(T("Aktivitäten & Lernen"),
             (if (d.lernen) T("An") else T("Aus")) + (aktiv?.namen?.size?.let { " · " + T("{0} Aktivitäten", it) } ?: "")) { einstBereich = "lernen" }
         val stufen = listOf(T("Niedrig"), T("Mittel"), T("Hoch"))

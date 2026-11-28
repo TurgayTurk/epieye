@@ -29,12 +29,20 @@ data class Merkmale(
     val pulsPlus: Float = Float.NaN,  // Ø Puls über dem Ruhepuls (bpm), unbekannt ohne Puls/Ruhepuls
     /** Σ stärkster Wert je Sekunde / Σ Ø je Sekunde: harte Einzelstöße mit Pausen (Anfall, Klatschen) → hoch (v88). */
     val spitz: Float = Float.NaN,
+    /** Uhrlage quer (x) und längs (y) – mit [lageZ] die volle Richtung der Schwerkraft (v0.9.12). */
+    val lageX: Float = Float.NaN,
+    val lageY: Float = Float.NaN,
+    /**
+     * Unregelmäßigkeit: Streuung ÷ Mittel des stärksten Werts je Sekunde. Gleichmäßig (Klatschen, Gehen, Putzen)
+     * ≈ 0,1–0,4, nachgestellte Anfälle 0,43–1,04 (Messung 28.11.2026). Ab „Unregelmäßig ab“ hält Lernen nie zurück.
+     */
+    val unregel: Float = Float.NaN,
 ) {
     fun alsJson(): JSONArray = JSONArray().apply {
         for (w in werte()) put(if (w.isNaN()) JSONObject.NULL else ((w * 100f).roundToInt() / 100.0))
     }
 
-    fun werte() = floatArrayOf(mittel, max, hz, hzStreu, schritte, lageStreu, lageZ, pulsPlus, spitz)
+    fun werte() = floatArrayOf(mittel, max, hz, hzStreu, schritte, lageStreu, lageZ, pulsPlus, spitz, lageX, lageY, unregel)
 
     /** Abstand zu einem anderen Abschnitt (je Merkmal auf eine typische Größe bezogen, unbekannte ausgelassen). */
     fun abstand(o: Merkmale): Float {
@@ -49,14 +57,19 @@ data class Merkmale(
         return if (n < 3) 99f else sqrt(summe / n)
     }
 
-    fun kurz(): String = "Ø %.1f · Max %.1f · %.1f Hz".format(mittel, max, hz)
+    fun kurz(): String = "Ø %.1f · Max %.1f · %.1f Hz".format(mittel, max, hz) +
+        (if (pulsPlus.isNaN()) "" else " · ❤ %+.0f".format(pulsPlus)) +
+        (if (unregel.isNaN()) "" else " · ≈%.2f".format(unregel))
 
     companion object {
         /** Typische Größe je Merkmal – so zählt jedes Merkmal etwa gleich viel. */
-        private val MASSSTAB = floatArrayOf(5f, 10f, 1.5f, 1f, 1f, 20f, 40f, 20f, 0.7f)
+        private val MASSSTAB = floatArrayOf(5f, 10f, 1.5f, 1f, 1f, 20f, 40f, 20f, 0.7f, 40f, 40f, 0.25f)
+
+        /** Ruhepuls, solange die Uhr den eigenen noch nicht kennt (Normalbereich 60–100 bpm). */
+        const val RUHE_VORLAEUFIG = 70
 
         fun ausJson(a: JSONArray) = Merkmale(
-            f(a, 0), f(a, 1), f(a, 2), f(a, 3), f(a, 4), f(a, 5), f(a, 6), f(a, 7), f(a, 8)
+            f(a, 0), f(a, 1), f(a, 2), f(a, 3), f(a, 4), f(a, 5), f(a, 6), f(a, 7), f(a, 8), f(a, 9), f(a, 10), f(a, 11)
         )
         private fun f(a: JSONArray, i: Int): Float = if (i >= a.length() || a.isNull(i)) Float.NaN else a.optDouble(i).toFloat()
 
@@ -77,11 +90,22 @@ data class Merkmale(
                     streu(sek.map { it.ly.toFloat() }).let { it * it } + streu(sek.map { it.lz.toFloat() }).let { it * it }),
                 lageZ = sek.map { it.lz.toFloat() }.average().toFloat(),
                 pulsPlus = sek.map { it.puls }.filter { it > 0 }.let { p ->
-                    val ruhe = Waechter.ruhePuls
-                    if (p.isEmpty() || ruhe <= 0) Float.NaN else (p.average() - ruhe).toFloat()
+                    val ruhe = Waechter.ruhePuls.takeIf { it > 0 } ?: RUHE_VORLAEUFIG
+                    if (p.isEmpty() || Waechter.pulsTest()) Float.NaN else (p.average() - ruhe).toFloat()
                 },
                 spitz = sek.sumOf { it.max.toDouble() }.toFloat() / sek.sumOf { it.mittel.toDouble() }.toFloat().coerceAtLeast(0.1f),
+                lageX = sek.map { it.lx.toFloat() }.average().toFloat(),
+                lageY = sek.map { it.ly.toFloat() }.average().toFloat(),
+                unregel = unregelmaessig(sek.map { it.max }),
             )
+        }
+
+        /** Streuung ÷ Mittel der stärksten Werte je Sekunde (NaN bei zu wenig Bewegung). */
+        fun unregelmaessig(maxJeSek: List<Float>): Float {
+            if (maxJeSek.size < 3) return Float.NaN
+            val m = maxJeSek.average().toFloat()
+            if (m < 1f) return Float.NaN
+            return sqrt(maxJeSek.sumOf { ((it - m) * (it - m)).toDouble() }.toFloat() / maxJeSek.size) / m
         }
 
         /** Merkmale eines Kalibrier-Durchlaufs (nur Stärke und Rhythmus bekannt). */
@@ -199,9 +223,21 @@ object Aktivitaeten {
             if (!p.getBoolean("standard_beispiele_v1", false)) {
                 STANDARD_BEISPIELE.forEachIndexed { i, (name, art, w) ->
                     beispiele.add(Beispiel(STANDARD_ID + i, name, art, STANDARD_ZEIT, 'S',
-                        Merkmale(w[0], w[1], w[2], w[3], w[4], w[5], w[6], Float.NaN, w[7]), "L"))
+                        standardMerkmale(w), "L"))
                 }
                 p.edit().putBoolean("standard_beispiele_v1", true).apply()
+                speichern(c)
+            }
+            // Einmalig (v0.9.12): vorhandene Standard-Beispiele auf 12 Werte (Lage x/y, Unregelmäßigkeit, Puls) bringen –
+            // gelöschte bleiben gelöscht
+            if (!p.getBoolean("standard_beispiele_v2", false)) {
+                for (i in beispiele.indices) {
+                    val b = beispiele[i]
+                    val n = (b.id - STANDARD_ID).toInt()
+                    if (b.quelle == 'S' && n in STANDARD_BEISPIELE.indices)
+                        beispiele[i] = b.copy(m = standardMerkmale(STANDARD_BEISPIELE[n].third))
+                }
+                p.edit().putBoolean("standard_beispiele_v2", true).apply()
                 speichern(c)
             }
         } catch (ex: Exception) {
@@ -210,43 +246,68 @@ object Aktivitaeten {
     }
 
     private const val STANDARD_ID = 1_000_000L
+
+    /**
+     * Pulsanstieg der vorinstallierten Anfall-Beispiele (bpm über Ruhe), aus Studien: Anfall-Tachykardie gilt ab
+     * > 20 % über dem Ruhepuls bzw. > 100 bpm (bei ~70–80 bpm Ruhe ≈ +15–20). Echte Anfälle („Doch ein Anfall“,
+     * „Zeitraum hatte ich Anfall“) bringen ihren gemessenen Wert mit und verdrängen diese Beispiele mit der Zeit.
+     */
+    private const val STANDARD_PULS_PLUS = 20f
+
+    private fun standardMerkmale(w: FloatArray) =
+        Merkmale(w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[11], w[7], w[8], w[9], w[10])
     private const val STANDARD_ZEIT = 1_795_859_000_000L      // 28.11.2026
     private val NA = Float.NaN
 
     /**
      * Vorinstallierte Beispiele aus Messungen des Autors (Galaxy Watch Ultra 2, linker Arm, 28.11.2026, je 10 s):
      * nachgestellte Anfälle (liegend, 3 davon nach einem Sturz aufs Bett) und Alltag. Werte wie [Merkmale]:
-     * Ø, max, Hz, Hz-Streuung, Schritte/s, Lage-Streuung, Lage z, Spitzigkeit. Sport, Putzen usw. lernt jede Uhr selbst.
+     * Ø, max, Hz, Hz-Streuung, Schritte/s, Lage-Streuung, Lage z, Spitzigkeit, Lage x, Lage y, Unregelmäßigkeit (alle gemessen)
+     * und Puls über Ruhe (*nicht gemessen*: Anfall +20 = Studien-Schwelle Anfall-Tachykardie; Alltag aus der Anstrengung
+     * geschätzt, Compendium of Physical Activities: Putzen/Klatschen +5, Gehen +20, Tanzen +40, Laufen +60).
+     * Quellen und Rechenweg: forschung/MESSWERTE.md. Sport, Putzen usw. lernt jede Uhr selbst.
      */
     private val STANDARD_BEISPIELE: List<Triple<String, AktArt, FloatArray>> = listOf(
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.25f, 47.3f, 1.75f, 0.92f, 0f, 54.43f, 57.89f, 4.42f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(6.08f, 50.3f, 1.98f, 0.51f, 0f, 26.2f, 49.71f, 4.11f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.56f, 34.68f, 2.14f, 0.41f, 0f, 15.88f, 38.83f, 3.69f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(5.6f, 63.69f, 1.9f, 0.54f, 0f, 58.64f, -7.91f, 3.73f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.52f, 63.34f, 1.28f, 0.46f, 0f, 60.65f, -25.4f, 4.06f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.84f, 39.48f, 1.75f, 0.62f, 0f, 34.48f, -41.97f, 2.88f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.47f, 73.83f, 1.2f, 0.37f, 0f, 65.56f, -9.69f, 5.46f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(3.33f, 33.45f, 1.41f, 0.31f, 0f, 69.97f, -27.2f, 4.14f)),
-        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(5.26f, 57.42f, 1.64f, 0.26f, 0f, 69.49f, -24.76f, 3.59f)),
-        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.47f, 13.23f, 1.04f, 0.25f, 0.5f, 6.55f, 27.86f, 1.91f)),
-        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.77f, 14.19f, 1.11f, 0.14f, 0.4f, 6.81f, 28.88f, 2.04f)),
-        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.67f, 14.62f, 1.05f, 0.39f, 0.5f, 6.68f, 26.25f, 1.99f)),
-        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(18.28f, 78.07f, 1.88f, 0.54f, 1.9f, 36.89f, 8.25f, 2.79f)),
-        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(22.54f, 84f, 1.63f, 0.36f, 2.6f, 21.53f, -8.61f, 2.84f)),
-        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(18.9f, 65.77f, 2.17f, 0.32f, 1.7f, 29.9f, -12.58f, 2.8f)),
-        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(13.95f, 93.88f, 1.95f, 0.44f, 0.1f, 87.35f, 47.86f, 2.85f)),
-        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(12.77f, 82.74f, 1.52f, 0.35f, 0f, 93.1f, 20.24f, 3.01f)),
-        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(14.02f, 61.29f, 2.03f, 0.33f, 0f, 80.48f, 57.48f, 2.7f)),
-        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(8.01f, 54.9f, 2.33f, 0.66f, 0.3f, 22.66f, 85.11f, 4.55f)),
-        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(11.8f, 65.92f, 3.94f, 0.28f, 2.2f, 39.78f, 77.18f, 4.1f)),
-        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(11.92f, 59.02f, 4.14f, 0.35f, 0.1f, 20.35f, 81.03f, 3.84f)),
-        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(16.51f, 66.43f, 4.11f, 0.33f, NA, 38.6f, 51.43f, 2.63f)),
-        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(11.49f, 36.7f, 3.86f, 0.2f, NA, 57.4f, 67.79f, 2.53f)),
-        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(11.49f, 43.36f, 3.46f, 0.75f, NA, 40.74f, 52.84f, 2.74f)),
-        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(6.56f, 22.49f, 4.65f, 0.51f, 0f, 17.49f, 75.15f, 2.42f)),
-        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(7.41f, 20.27f, 5.41f, 0.51f, 0f, 12.22f, 78.18f, 2.1f)),
-        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(6.84f, 19.48f, 4.45f, 0.65f, 0f, 26.47f, 73.17f, 2.17f)),
+        // Ø, max, Hz, Hz-Streuung, Schritte/s, Lage-Streuung, Lage z, Spitzigkeit, Lage x, Lage y, Unregelmäßigkeit, Puls über Ruhe*
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.25f, 47.3f, 1.75f, 0.92f, 0f, 54.43f, 57.89f, 4.42f, -42.15f, -43.52f, 0.74f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(6.08f, 50.3f, 1.98f, 0.51f, 0f, 26.2f, 49.71f, 4.11f, -48.78f, -66.78f, 0.43f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.56f, 34.68f, 2.14f, 0.41f, 0f, 15.88f, 38.83f, 3.69f, -55.26f, -71.93f, 0.5f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(5.6f, 63.69f, 1.9f, 0.54f, 0f, 58.64f, -7.91f, 3.73f, 26.45f, -76.07f, 0.8f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.52f, 63.34f, 1.28f, 0.46f, 0f, 60.65f, -25.4f, 4.06f, 24.82f, -71.35f, 1.01f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.84f, 39.48f, 1.75f, 0.62f, 0f, 34.48f, -41.97f, 2.88f, 26.09f, -79.8f, 0.98f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(4.47f, 73.83f, 1.2f, 0.37f, 0f, 65.56f, -9.69f, 5.46f, 31.87f, -67.79f, 1.04f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(3.33f, 33.45f, 1.41f, 0.31f, 0f, 69.97f, -27.2f, 4.14f, 28.21f, -59.65f, 0.67f, 20f)),
+        Triple(ANFALL_NAME, AktArt.ANFALL, floatArrayOf(5.26f, 57.42f, 1.64f, 0.26f, 0f, 69.49f, -24.76f, 3.59f, 23.82f, -62.85f, 0.78f, 20f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.47f, 13.23f, 1.04f, 0.25f, 0.5f, 6.55f, 27.86f, 1.91f, -91.05f, -29.85f, 0.16f, 20f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.77f, 14.19f, 1.11f, 0.14f, 0.4f, 6.81f, 28.88f, 2.04f, -90.38f, -30.79f, 0.11f, 20f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(5.67f, 14.62f, 1.05f, 0.39f, 0.5f, 6.68f, 26.25f, 1.99f, -90.57f, -32.53f, 0.16f, 20f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(18.28f, 78.07f, 1.88f, 0.54f, 1.9f, 36.89f, 8.25f, 2.79f, -34.29f, -85.94f, 0.3f, 60f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(22.54f, 84f, 1.63f, 0.36f, 2.6f, 21.53f, -8.61f, 2.84f, -46.28f, -85.58f, 0.29f, 60f)),
+        Triple(STANDARD[0], AktArt.ALLTAG, floatArrayOf(18.9f, 65.77f, 2.17f, 0.32f, 1.7f, 29.9f, -12.58f, 2.8f, -40.87f, -85.33f, 0.28f, 60f)),
+        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(13.95f, 93.88f, 1.95f, 0.44f, 0.1f, 87.35f, 47.86f, 2.85f, 3.8f, -7.6f, 0.53f, 40f)),
+        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(12.77f, 82.74f, 1.52f, 0.35f, 0f, 93.1f, 20.24f, 3.01f, -16.15f, -26.89f, 0.66f, 40f)),
+        Triple(STANDARD[1], AktArt.ALLTAG, floatArrayOf(14.02f, 61.29f, 2.03f, 0.33f, 0f, 80.48f, 57.48f, 2.7f, 5.56f, 14.14f, 0.28f, 40f)),
+        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(8.01f, 54.9f, 2.33f, 0.66f, 0.3f, 22.66f, 85.11f, 4.55f, 43.67f, -18.32f, 0.4f, 5f)),
+        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(11.8f, 65.92f, 3.94f, 0.28f, 2.2f, 39.78f, 77.18f, 4.1f, 48.91f, -8.37f, 0.19f, 5f)),
+        Triple(STANDARD[2], AktArt.ALLTAG, floatArrayOf(11.92f, 59.02f, 4.14f, 0.35f, 0.1f, 20.35f, 81.03f, 3.84f, 55.04f, -0.62f, 0.21f, 5f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(16.51f, 66.43f, 4.11f, 0.33f, NA, 38.6f, 51.43f, 2.63f, -11.31f, -75.52f, 0.28f, 5f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(11.49f, 36.7f, 3.86f, 0.2f, NA, 57.4f, 67.79f, 2.53f, -0.49f, -45.73f, 0.14f, 5f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(11.49f, 43.36f, 3.46f, 0.75f, NA, 40.74f, 52.84f, 2.74f, -8.44f, -74.19f, 0.25f, 5f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(6.56f, 22.49f, 4.65f, 0.51f, 0f, 17.49f, 75.15f, 2.42f, 36.57f, 52.17f, 0.22f, 5f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(7.41f, 20.27f, 5.41f, 0.51f, 0f, 12.22f, 78.18f, 2.1f, 14.58f, 59.41f, 0.15f, 5f)),
+        Triple(STANDARD[3], AktArt.ALLTAG, floatArrayOf(6.84f, 19.48f, 4.45f, 0.65f, 0f, 26.47f, 73.17f, 2.17f, 48.23f, 40.49f, 0.18f, 5f)),
     )
+
+    /** Lern-Bibliothek aus einer Sicherung (ersetzt Beispiele, eigene Namen und Anfall-Profile). */
+    fun wiederherstellen(c: Context, o: JSONObject) {
+        laden(c)
+        o.optJSONArray("beispiele")?.let { l ->
+            beispiele.clear(); for (i in 0 until l.length()) beispiele.add(Beispiel.ausJson(l.getJSONObject(i)))
+        }
+        o.optJSONArray("eigene")?.let { l -> eigene.clear(); for (i in 0 until l.length()) eigene.add(l.getString(i)) }
+        o.optJSONArray("profile")?.let { l -> profile.clear(); for (i in 0 until l.length()) profile.add(Profil.ausJson(l.getJSONObject(i))) }
+        speichern(c)
+    }
 
     private fun speichern(c: Context) {
         val p = prefs(c)

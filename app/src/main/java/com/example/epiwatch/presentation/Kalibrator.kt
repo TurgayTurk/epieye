@@ -557,12 +557,13 @@ object Kalibrator {
         val hz = ArrayList<Float>()
         val lx = ArrayList<Float>(); val ly = ArrayList<Float>(); val lz = ArrayList<Float>()
         var summeMax = 0f; var summeMittel = 0f
+        val maxJeSek = ArrayList<Float>()
         for (s in 1..dauer) {
             val ende = (s * proSek).toInt().coerceAtMost(n)
             val anfang = ((s - 1) * proSek).toInt().coerceIn(0, ende)
             if (ende - anfang < 2) continue
             val teil = werteStaerke.subList(anfang, ende)
-            summeMax += teil.max(); summeMittel += teil.average().toFloat()
+            summeMax += teil.max(); summeMittel += teil.average().toFloat(); maxJeSek.add(teil.max())
             if (s >= 3) {
                 val von = ((s - 5) * proSek).toInt().coerceAtLeast(0)
                 hz.add(rhythmusHz(hauptAchse(werteX.subList(von, ende), werteY.subList(von, ende), werteZ.subList(von, ende)),
@@ -588,6 +589,9 @@ object Kalibrator {
             lageStreu = sqrt(streu(lx).let { it * it } + streu(ly).let { it * it } + streu(lz).let { it * it }),
             lageZ = lz.average().toFloat(),
             spitz = summeMax / summeMittel.coerceAtLeast(0.1f),
+            lageX = lx.average().toFloat(),
+            lageY = ly.average().toFloat(),
+            unregel = Merkmale.unregelmaessig(maxJeSek),
         )
     }
 
